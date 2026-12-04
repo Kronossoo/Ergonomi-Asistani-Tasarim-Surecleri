@@ -18,7 +18,7 @@ from PyQt6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
-    QSpinBox, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
+    QSizePolicy, QSpinBox, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, __version__
@@ -276,6 +276,11 @@ class AnaPencere(QMainWindow):
         self.egzersiz_kutusu = QGroupBox("Önerilen egzersiz")
         self.egzersiz_metni = QLabel("Şu an öneri yok.")
         self.egzersiz_metni.setWordWrap(True)
+        self.egzersiz_metni.setTextFormat(Qt.TextFormat.RichText)
+        # Uzun açıklamalar kesilmesin: etiket, metnin gerektirdiği yüksekliği alır.
+        self.egzersiz_metni.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding)
+        self.egzersiz_metni.setMinimumHeight(96)
+        self.egzersiz_metni.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.egzersiz_tamam = QPushButton("Tamamladım")
         self.egzersiz_tamam.setEnabled(False)
         self.egzersiz_tamam.clicked.connect(self._egzersiz_tamamlandi)

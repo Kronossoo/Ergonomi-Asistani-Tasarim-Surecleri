@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "postur-ergonomi-asistani"
+version = "0.1.0"
+description = "Web kamerasıyla oturuş duruşunu yerelde analiz eden yapay zekâ destekli ergonomi asistanı"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "Görkem Göksel" },
+  { name = "Oğuzhan Kır" },
+  { name = "Arda Erdoğan Duran" },
+  { name = "Kaan Deniz Yürük" },
+  { name = "Uğurcan Kaya" },
+]
+dependencies = [
+  "opencv-python>=4.8",
+  "mediapipe>=0.10.9",
+  "numpy>=1.24",
+  "PyQt6>=6.5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+postur-asistani = "postur_asistani.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

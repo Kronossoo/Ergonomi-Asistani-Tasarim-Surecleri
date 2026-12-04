@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""
+Yapay Zekâ Destekli Postür Ergonomisi Asistanı — Giriş Noktası.
+
+Kullanım:
+    # Masaüstü GUI (PyQt6 + MediaPipe + OpenCV):
+    python3 -m src.main
+
+    # Kamerasız demo GUI:
+    python3 -m src.main --demo
+
+    # Terminal / başsız doğrulama modu (PyQt6 veya kamera olmadan çalışır):
+    python3 -m src.main --demo --headless --duration 12
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+# Doğrudan `python src/main.py` ile çalıştırıldığında proje kökünü sys.path'e ekle
+if __package__ in (None, "") and not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def _ensure_stdio_streams() -> None:
+    """
+    PyInstaller --windowed (console=False) ile derlenen Windows .exe dosyalarında
+    sys.stdout ve sys.stderr None olur. argparse / print çağrılarının çökmesini önler.
+    """
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+_ensure_stdio_streams()
+
+from src.config import AppConfig, default_db_path, ensure_c_numeric_locale  # noqa: E402
+
+# Başlangıçta Türkçe locale (',') kaynaklı MediaPipe protobuf ayrıştırma hatasını önle
+ensure_c_numeric_locale()
+
+from src.database import LocalDatabase  # noqa: E402
+from src.exercises import get_exercises_for_region  # noqa: E402
+from src.notifier import LocalNotifier  # noqa: E402
+from src.pose_detector import MediaPipePoseDetector, SyntheticDemoDetector  # noqa: E402
+from src.posture_metrics import (  # noqa: E402
+    CalibrationCollector,
+    PostureAnalyzer,
+    VIOLATION_LABELS_TR,
+)
+
+
+def run_headless(config: AppConfig, demo_mode: bool, duration_sec: float) -> None:
+    ensure_c_numeric_locale()
+    db = LocalDatabase(config.db_path)
+    db.set_kvkk_consent(True)
+    notifier = LocalNotifier(alert_mode=config.alert_mode)
+
+    detector = (
+        SyntheticDemoDetector()
+        if demo_mode
+        else MediaPipePoseDetector(config.camera_index, config.frame_width, config.frame_height)
+    )
+    detector.start()
+
+    calibrator = CalibrationCollector(target_frames=min(10, config.calibration_frames))
+    analyzer: PostureAnalyzer | None = None
+    t0 = time.monotonic()
+    last_print = 0.0
+
+    print(f"[BAŞLADI] Postür Ergonomisi Asistanı ({'DEMO' if demo_mode else 'KAMERA'} / Başsız Mod)")
+    print("[KALİBRASYON] Referans dik duruş toplanıyor...")
+
+    try:
+        while (time.monotonic() - t0) < duration_sec:
+            _, kp = detector.read()
+            now = time.time()
+            if kp is None or not kp.is_reliable:
+                time.sleep(0.05)
+                continue
+
+            if analyzer is None:
+                profile = calibrator.add_sample(kp)
+                if profile is not None:
+                    db.save_calibration(profile)
+                    analyzer = PostureAnalyzer(
+                        profile=profile,
+                        nose_shoulder_drop_threshold=config.nose_shoulder_drop_threshold,
+                        shoulder_width_increase_threshold=config.shoulder_width_increase_threshold,
+                        shoulder_tilt_angle_threshold_deg=config.shoulder_tilt_angle_threshold_deg,
+                        bad_posture_grace_seconds=2.5 if demo_mode else config.bad_posture_grace_seconds,
+                        alert_cooldown_seconds=6.0 if demo_mode else config.alert_cooldown_seconds,
+                        static_posture_minutes=config.static_posture_minutes,
+                    )
+                    print(
+                        f"[KALİBRASYON TAMAM] burun-omuz={profile.baseline_nose_shoulder_dist:.3f}, "
+                        f"omuz-genislik={profile.baseline_shoulder_width:.3f}, "
+                        f"egim={profile.baseline_shoulder_tilt_deg:.1f}°"
+                    )
+            else:
+                ev = analyzer.evaluate(kp, now)
+                if ev.should_alert:
+                    ex = get_exercises_for_region(ev.recommended_region)[0]
+                    notifier.notify("Duruş Uyarısı", f"{ev.alert_message} Öneri: {ex.title}")
+                    db.log_evaluation(ev)
+                elif (time.monotonic() - last_print) >= 2.0:
+                    last_print = time.monotonic()
+                    db.log_evaluation(ev)
+                    print(
+                        f"  Skor={ev.score:3d}/100 | {VIOLATION_LABELS_TR[ev.primary_violation]:26s} | "
+                        f"Düşüş=%{ev.nose_shoulder_drop_ratio*100:4.1f} | "
+                        f"Oran={ev.shoulder_width_ratio:.2f}x | Eğim={ev.shoulder_tilt_delta_deg:4.1f}°"
+                    )
+            time.sleep(0.08)
+    finally:
+        detector.release()
+        summary = db.get_daily_summary()
+        db.close()
+        print(
+            f"[ÖZET] Tarih={summary['tarih']} | Kayıt={summary['kayit_sayisi']} | "
+            f"Ort.Skor={summary['ortalama_skor']}/100 | İhlal={summary['ihlal_sayisi']} | "
+            f"Uyarı={summary['toplam_uyari']}"
+        )
+
+
+def run_gui(config: AppConfig, demo_mode: bool) -> None:
+    try:
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+    except ImportError:
+        print(
+            "PyQt6 kurulu değil. Masaüstü arayüzü için kurun: pip install -r requirements.txt\n"
+            "Terminal demo modu için: python3 -m src.main --demo --headless",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    # Windows görev çubuğu ikon gruplaması için AppUserModelID tanımla
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "esogu.tasarim.ergonomi_asistani.1"
+            )
+        except Exception:
+            pass
+
+    app = QApplication(sys.argv)
+    # QApplication başlatıldığında işletim sistemi yerel ayarlarını (tr_TR) yeniden yüklediği için
+    # MediaPipe C++ protobuf ayrıştırıcısı için LC_NUMERIC='C' değerini hemen geri sabitle!
+    ensure_c_numeric_locale()
+
+    try:
+        from src.ui.main_window import MainWindow
+
+        win = MainWindow(config=config, demo_mode=demo_mode)
+        win.show()
+        sys.exit(app.exec())
+    except Exception as exc:
+        QMessageBox.critical(
+            None,
+            "Uygulama Başlatma Hatası",
+            f"Uygulama başlatılırken beklenmedik bir hata oluştu:\n\n{exc}",
+        )
+        sys.exit(1)
+
+
+def main() -> None:
+    ensure_c_numeric_locale()
+    parser = argparse.ArgumentParser(description="Yapay Zekâ Destekli Postür Ergonomisi Asistanı")
+    parser.add_argument("--demo", action="store_true", help="Kamera yerine yerleşik sentetik duruş simülatörüyle çalıştır")
+    parser.add_argument("--headless", action="store_true", help="GUI olmadan terminal modunda çalıştır")
+    parser.add_argument("--duration", type=float, default=14.0, help="Başsız mod çalışma süresi (saniye)")
+    parser.add_argument("--camera", type=int, default=0, help="OpenCV kamera indeksi")
+    parser.add_argument("--db", type=Path, default=default_db_path(), help="Yerel SQLite dosya yolu")
+    parser.add_argument("--interval", type=int, choices=[10, 20, 30, 60], default=20, help="Sabit duruş uyarı aralığı (dk)")
+    parser.add_argument("--alert-mode", choices=["both", "visual", "audio"], default="both", help="Uyarı kanalı")
+    args = parser.parse_args()
+
+    cfg = AppConfig(
+        db_path=args.db,
+        camera_index=args.camera,
+        static_posture_minutes=args.interval,
+        alert_mode=args.alert_mode,
+    )
+    if args.headless:
+        run_headless(cfg, demo_mode=args.demo, duration_sec=args.duration)
+    else:
+        run_gui(cfg, demo_mode=args.demo)
+
+
+if __name__ == "__main__":
+    main()

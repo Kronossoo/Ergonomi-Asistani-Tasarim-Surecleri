@@ -1,2 +1,132 @@
-# Ergonomi-Asistani-Tasarim-Surecleri
-Tasarım Süreçleri dersimiz için yapılan duruş ve Ergonomi Asistanı Projesi
+# Yapay Zekâ Destekli Postür Ergonomisi Asistanı
+
+**Eskişehir Osmangazi Üniversitesi — Bilgisayar Mühendisliği Bölümü**  
+**152116025 – Tasarım Süreçleri (2026–2027)**  
+**Danışman:** Dr. Yıldıray ANAGÜN  
+**Ekip:** Görkem GÖKSEL (Grup Koordinatörü), Oğuzhan KIR, Arda Erdoğan DURAN, Kaan Deniz YÜRÜK, Uğurcan KAYA
+
+---
+
+## Proje Yapısı
+
+```
+.
+├── Ergonomi_Asistani_Planlama_Raporu.pdf                     # Planlama Fazı Raporu
+├── Yapay Zekâ Destekli Ergonomi Asistanı – Planlama Fazı.pptx# Planlama Fazı Sunumu
+├── Yapay Zekâ Destekli Ergonomi Asistanı – Analiz Fazı.pptx  # Analiz Fazı Sunumu (otomatik üretilir)
+├── veriler.pdf                                               # Pilot anket çıktısı (N=24)
+├── ergonomi_asistani.spec                                    # PyInstaller Windows .exe yapılandırması
+├── requirements.txt                                          # Sabitlenmiş bağımlılıklar (mediapipe==0.10.21)
+├── .github/workflows/
+│   └── build-windows-exe.yml                                 # GitHub Actions otomatik Windows .exe derleyici
+├── assets/
+│   ├── esogu_logo.png
+│   └── esogu_logo.ico                                        # Çoklu çözünürlüklü Windows .exe ikonu
+├── scripts/
+│   ├── generate_icon.py                                      # PNG -> .ico ikon üretici
+│   └── build_windows.bat                                     # Tek tıkla Windows .exe derleme betiği
+├── anket_analiz/                                             # Tekrar çalıştırılabilir anket + sunum boru hattı
+│   ├── data/
+│   │   ├── anket_ozet_24.json                                # veriler.pdf (24 yanıt) yapılandırılmış veri
+│   │   └── ornek_google_forms.csv                            # Google Forms CSV dışa aktarım şablonu
+│   ├── charts/                                               # Otomatik üretilen grafikler, DFD'ler ve rapor
+│   ├── analyze_survey.py                                     # JSON / Google Forms CSV analiz + grafik üretici
+│   ├── generate_dfd_diagrams.py                              # DFD-0 (Bağlam) ve DFD-1 diyagram üretici
+│   ├── build_analiz_sunumu.py                                # 14 slaytlık Analiz Fazı .pptx üretici
+│   └── update_all.py                                         # Tek komutla tüm analiz + sunum güncelleyici
+├── src/                                                      # Postür Ergonomisi Asistanı masaüstü uygulaması
+│   ├── config.py                                             # Eşik ayarları, %LOCALAPPDATA% DB yolu, sys._MEIPASS
+│   ├── posture_metrics.py                                    # 3 duruş göstergesi, kalibrasyon ve karar motoru
+│   ├── pose_detector.py                                      # OpenCV + MediaPipe BlazePose & Demo simülatörü
+│   ├── database.py                                           # Yerel SQLite (D1, D2, D3) ve KVKK veri silme
+│   ├── exercises.py                                          # Boyun, omuz, bel esneme egzersiz kataloğu
+│   ├── notifier.py                                           # Linux notify-send / Windows Toast / Sesli uyarı
+│   ├── main.py                                               # GUI ve başsız/demo giriş noktası (LC_NUMERIC='C')
+│   └── ui/
+│       ├── consent_dialog.py                                 # 6698 KVKK açık rıza diyaloğu
+│       └── main_window.py                                    # PyQt6 arayüzü + sistem tepsisi
+└── tests/                                                    # pytest birim testleri
+```
+
+---
+
+## 1. Windows Üzerinde Bağımsız `.exe` Derleme ve Çalıştırma
+
+Uygulama **PyInstaller** ile arka planda konsol penceresi açmadan (`console=False` / `--windowed`) ve ESOGÜ ikonuyla çalışacak şekilde yapılandırılmıştır.
+
+### Yöntem A — Windows 10/11 Üzerinde Tek Tıkla Yerel Derleme
+> **Ön Koşul:** Windows 10/11 üzerinde **Python 3.10 – 3.12** kurulu olmalıdır (`mediapipe==0.10.21` resmi tekerlek desteği için).
+
+Proje klasöründe Komut İstemi (CMD) veya PowerShell açarak (veya doğrudan dosyaya çift tıklayarak) çalıştırın:
+
+```bat
+REM 1) Varsayılan: Taşınabilir Klasör Modu (onedir — En hızlı açılış, önerilen)
+scripts\build_windows.bat
+
+REM 2) Tek Dosya Modu (onefile — Tek bir .exe dosyası olarak paylaşım için)
+scripts\build_windows.bat onefile
+
+REM 3) Her iki çıktıyı birden üretmek için:
+scripts\build_windows.bat both
+```
+
+Betik otomatik olarak `.venv_win` sanal ortamını kurar, `requirements.txt` paketlerini yükler, `.ico` ikonunu üretir, `pytest` birim testlerini çalıştırır ve çıktıları hazırlar:
+
+| Mod | Çıktı Konumu | Özellik |
+| :--- | :--- | :--- |
+| **`onedir` (Varsayılan)** | `dist\ErgonomiAsistani\ErgonomiAsistani.exe` | Açılışta `%TEMP%` açma gecikmesi yoktur (~1 sn açılış). Klasörü `.zip` olarak paylaşabilirsiniz. |
+| **`onefile`** | `dist\ErgonomiAsistani.exe` | Tüm MediaPipe `.tflite` modelleri ve PyQt6/OpenCV DLL'leri tek `.exe` içindedir. |
+
+### Yöntem B — Ubuntu / Linux Üzerinden GitHub Actions ile Otomatik `.exe` Üretme
+Proje GitHub'a gönderildiğinde `.github/workflows/build-windows-exe.yml` iş akışı `windows-latest` sunucusunda otomatik çalışır:
+1. GitHub deponuzda **Actions → Build Windows EXE** sekmesine gidin (veya **Run workflow** butonuna basın).
+2. Tamamlanan iş akışının altındaki **Artifacts** bölümünden:
+   - `ErgonomiAsistani-Windows-Portable-onedir` (hızlı açılan taşınabilir klasör) veya
+   - `ErgonomiAsistani-Windows-SingleExe-onefile` (tek dosya `.exe`) paketini indirin.
+
+### `.exe` Dosyasını Çalıştırma (Gerçek Kamera ve Demo Modu)
+- **Gerçek Web Kamerası ile Çalıştırma:** `ErgonomiAsistani.exe` dosyasına çift tıklayın.
+- **Kamerasız Demo / Sunum Modunda Çalıştırma:** Aynı klasörde otomatik oluşturulan `Demo_Modunda_Calistir.bat` dosyasına çift tıklayın veya terminalden çalıştırın:
+  ```bat
+  ErgonomiAsistani.exe --demo
+  ```
+- **Yerel Veri Tabanı Konumu:** Salt-okunur dizinlerde yetki hatası oluşmaması için SQLite verileri otomatik olarak kullanıcı dizininde tutulur:
+  - **Windows:** `%LOCALAPPDATA%\ErgonomiAsistani\ergonomi.db`
+  - **Linux:** `~/.local/share/ergonomi_asistani/ergonomi.db`
+
+---
+
+## 2. Python Kaynak Kodundan Çalıştırma (Geliştirme Ortamı)
+
+```bash
+pip install -r requirements.txt
+
+# Masaüstü uygulaması (Gerçek Kamera + MediaPipe + PyQt6)
+python3 -m src.main
+
+# Kamerasız Demo Modu (PyQt6 GUI)
+python3 -m src.main --demo
+
+# Terminal / Başsız Demo Modu (PyQt6 ve MediaPipe olmadan doğrulama)
+python3 -m src.main --demo --headless --duration 12
+```
+
+---
+
+## 3. Anket Verisi Arttığında Tek Komutla Güncelleme
+
+Google Forms anketinizdeki yanıt sayısı arttığında `.csv` olarak indirip `anket_analiz/data/` klasörüne koyun ve çalıştırın:
+
+```bash
+python3 anket_analiz/update_all.py --input anket_analiz/data/anket_yeni.csv
+```
+
+Bu komut tüm istatistikleri, 5 anket grafiğini, özet raporu ve `Yapay Zekâ Destekli Ergonomi Asistanı – Analiz Fazı.pptx` sunumunu tek seferde günceller.
+
+---
+
+## 4. Testleri Çalıştırma
+
+```bash
+pytest -v
+```

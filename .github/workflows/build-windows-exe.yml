@@ -1,0 +1,129 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "PyInstaller derleme modu"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - onedir
+          - onefile
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows 10/11 (.exe) Paketleme ve Doğrulama
+    runs-on: windows-latest
+
+    steps:
+      - name: Depoyu İndir (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Python 3.10 Kurulumu (Tablo 7 Altyapısı)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+
+      - name: Bağımlılıkları Yükle
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install -r requirements.txt
+
+      - name: MediaPipe 0.10.21 ve PyQt6 Sürüm Kontrolü
+        shell: pwsh
+        run: |
+          python -c "import mediapipe as mp, numpy as np, cv2, PyQt6; assert hasattr(mp, 'solutions') and hasattr(mp.solutions, 'pose'); print('MediaPipe:', mp.__version__, 'NumPy:', np.__version__, 'OpenCV:', cv2.__version__)"
+
+      - name: Uygulama İkonunu (.ico) Üret
+        shell: pwsh
+        run: |
+          python scripts/generate_icon.py
+
+      - name: Birim Testlerini Çalıştır (pytest)
+        shell: pwsh
+        run: |
+          python -m pytest -v
+
+      - name: PyInstaller ile Taşınabilir Klasör (onedir) Derle
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onedir' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        shell: pwsh
+        env:
+          ERGONOMI_BUILD_MODE: onedir
+        run: |
+          pyinstaller --noconfirm --clean ergonomi_asistani.spec
+          "@echo off`r`nstart `"`" `"%~dp0ErgonomiAsistani.exe`" --demo`r`n" | Set-Content -Path "dist/ErgonomiAsistani/Demo_Modunda_Calistir.bat" -Encoding ASCII
+
+      - name: Derlenen .exe Dosyasını Duman Testinden Geçir (Smoke Test)
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onedir' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        shell: pwsh
+        run: |
+          $smokeDb = Join-Path $env:RUNNER_TEMP "smoke_test.db"
+          if (Test-Path $smokeDb) { Remove-Item $smokeDb -Force }
+          $proc = Start-Process -FilePath "dist/ErgonomiAsistani/ErgonomiAsistani.exe" `
+            -ArgumentList "--demo", "--headless", "--duration", "3", "--db", $smokeDb `
+            -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "ErgonomiAsistani.exe duman testi basarisiz oldu! ExitCode=$($proc.ExitCode)"
+          }
+          if (-not (Test-Path $smokeDb)) {
+            throw "Duman testinde SQLite veritabani olusturulmadi!"
+          }
+          Write-Host "Duman testi basarili! SQLite boyutu:" (Get-Item $smokeDb).Length "bayt"
+
+      - name: PyInstaller ile Tek Dosya (onefile) Derle
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onefile' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        shell: pwsh
+        env:
+          ERGONOMI_BUILD_MODE: onefile
+        run: |
+          pyinstaller --noconfirm --clean ergonomi_asistani.spec
+          "@echo off`r`nstart `"`" `"%~dp0ErgonomiAsistani.exe`" --demo`r`n" | Set-Content -Path "dist/Demo_Modunda_Calistir_OneFile.bat" -Encoding ASCII
+
+      - name: Artifact Yükle — Taşınabilir Klasör (onedir — Hızlı Açılış)
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onedir' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ErgonomiAsistani-Windows-Portable-onedir
+          path: dist/ErgonomiAsistani/
+          retention-days: 30
+
+      - name: Artifact Yükle — Tek Dosya (.exe — onefile)
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onefile' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ErgonomiAsistani-Windows-SingleExe-onefile
+          path: |
+            dist/ErgonomiAsistani.exe
+            dist/Demo_Modunda_Calistir_OneFile.bat
+          retention-days: 30
+
+      - name: Etiket Sürümlerinde GitHub Release Oluştur (v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/ErgonomiAsistani/*" -DestinationPath "dist/ErgonomiAsistani-Windows-Portable-onedir.zip" -Force
+      - name: GitHub Release Dosyalarını Yayınla
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ErgonomiAsistani-Windows-Portable-onedir.zip
+            dist/ErgonomiAsistani.exe

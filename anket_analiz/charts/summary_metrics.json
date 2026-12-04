@@ -1,0 +1,79 @@
+{
+  "meta": {
+    "title": "Postür Analizi ve Uygulama Araştırması",
+    "date": "2026-12-04",
+    "source": "veriler.pdf (Google Forms — Pilot Örneklem)",
+    "total_responses": 24,
+    "note": "Pilot veri setidir; Google Forms CSV dışa aktarımı ile yeni yanıtlar eklendiğinde analyze_survey.py tek komutla tüm istatistikleri ve grafikleri günceller."
+  },
+  "n_total": 24,
+  "age_18_24_pct": 91.7,
+  "student_pct": 87.5,
+  "hours_4plus_pct": 66.7,
+  "laptop_pct": 83.3,
+  "any_pain_pct": 91.7,
+  "no_pain_count": 2,
+  "used_none_pct": 58.3,
+  "wearable_pct": 0.0,
+  "top_feature": "Anlık uyarı",
+  "top_feature_pct": 60.9,
+  "visual_included_pct": 83.3,
+  "top_interval": "20 dakika",
+  "top_interval_pct": 37.5,
+  "interval_10_20_pct": 66.7,
+  "priv_yes_pct": 37.5,
+  "priv_maybe_pct": 45.8,
+  "priv_no_pct": 16.7,
+  "priv_open_pct": 83.3,
+  "likert": {
+    "posture_awareness": {
+      "n": 24,
+      "mean": 2.42,
+      "median": 2.0,
+      "std": 0.97,
+      "low_pct": 54.2,
+      "mid_pct": 37.5,
+      "high_pct": 8.3
+    },
+    "productivity_impact": {
+      "n": 24,
+      "mean": 3.42,
+      "median": 3.5,
+      "std": 1.21,
+      "low_pct": 20.8,
+      "mid_pct": 29.2,
+      "high_pct": 50.0
+    },
+    "camera_app_willingness": {
+      "n": 24,
+      "mean": 2.83,
+      "median": 3.0,
+      "std": 1.37,
+      "low_pct": 45.8,
+      "mid_pct": 16.7,
+      "high_pct": 37.5
+    },
+    "camera_discomfort": {
+      "n": 24,
+      "mean": 3.75,
+      "median": 4.0,
+      "std": 1.29,
+      "low_pct": 16.7,
+      "mid_pct": 20.8,
+      "high_pct": 62.5
+    }
+  },
+  "open_feedback": [
+    "Veri gizliliği",
+    "Endişe: Üçüncü şahısların kamerama ulaşması riski",
+    "Kamera kaydı baya sıkıntılı iş sadece uygulama açıkken izin isteyerek çalışsa dahi bu görüntülerin güvenliğini sağlayabilecek herhangi bir koda veya uygulamaya güvenemem",
+    "Endişem sadece Kameranın bir açıyla beni görüyor olması"
+  ],
+  "generated_charts": [
+    "/home/ugur/Ergonomi_Asistani_Tasarim_Surecleri/anket_analiz/charts/01_demografi_ve_cihaz.png",
+    "/home/ugur/Ergonomi_Asistani_Tasarim_Surecleri/anket_analiz/charts/02_agri_ve_verim.png",
+    "/home/ugur/Ergonomi_Asistani_Tasarim_Surecleri/anket_analiz/charts/03_mevcut_cozumler.png",
+    "/home/ugur/Ergonomi_Asistani_Tasarim_Surecleri/anket_analiz/charts/04_ozellik_ve_uyari.png",
+    "/home/ugur/Ergonomi_Asistani_Tasarim_Surecleri/anket_analiz/charts/05_gizlilik_ve_kabul.png"
+  ]
+}

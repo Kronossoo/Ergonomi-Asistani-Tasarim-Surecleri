@@ -1,0 +1,201 @@
+{
+  "meta": {
+    "title": "Postür Analizi ve Uygulama Araştırması",
+    "date": "2026-12-04",
+    "source": "veriler.pdf (Google Forms — Pilot Örneklem)",
+    "total_responses": 24,
+    "note": "Pilot veri setidir; Google Forms CSV dışa aktarımı ile yeni yanıtlar eklendiğinde analyze_survey.py tek komutla tüm istatistikleri ve grafikleri günceller."
+  },
+  "questions": {
+    "age_group": {
+      "label": "Yaş aralığınızı girin.",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "18–24": 22,
+        "25–34": 1,
+        "35+": 1
+      }
+    },
+    "status": {
+      "label": "Durumunuz nedir?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "Öğrenci": 21,
+        "Masabaşı çalışan": 0,
+        "Uzaktan çalışan": 2,
+        "Diğer": 1
+      }
+    },
+    "screen_hours": {
+      "label": "Günde kaç saat bilgisayar başındasınız?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "4 saatten az": 8,
+        "4–6 saat": 9,
+        "6–8 saat": 3,
+        "8 saat ve üzeri": 4
+      }
+    },
+    "primary_device": {
+      "label": "Çoğunlukla hangi cihazı kullanıyorsunuz?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "Dizüstü": 20,
+        "Masaüstü": 3,
+        "Mobil": 1
+      }
+    },
+    "posture_awareness": {
+      "label": "Çalışırken oturma farkındalığınız ne kadar?",
+      "type": "likert_1_5",
+      "n": 24,
+      "scale_min_label": "Çok düşük (1)",
+      "scale_max_label": "Çok yüksek (5)",
+      "counts": {
+        "1": 4,
+        "2": 9,
+        "3": 9,
+        "4": 1,
+        "5": 1
+      }
+    },
+    "pain_regions": {
+      "label": "Son 3 ayda boyun, omuz veya bel ağrısı yaşadınız mı? Hangi bölgede bu ağrıyı hissediyorsunuz?",
+      "type": "multi_choice",
+      "n": 24,
+      "counts": {
+        "Hiç": 2,
+        "Arada sırada boyun ağrısı": 10,
+        "Sık sık boyun ağrısı": 4,
+        "Arada sırada omuz ağrısı": 6,
+        "Sık sık omuz ağrısı": 7,
+        "Arada sırada bel ağrısı": 7,
+        "Sık sık bel ağrısı": 8
+      }
+    },
+    "productivity_impact": {
+      "label": "Bu ağrı çalışma veya ders veriminizi etkiledi mi?",
+      "type": "likert_1_5",
+      "n": 24,
+      "scale_min_label": "Hiç etkilemedi (1)",
+      "scale_max_label": "Çok etkiledi (5)",
+      "counts": {
+        "1": 2,
+        "2": 3,
+        "3": 7,
+        "4": 7,
+        "5": 5
+      }
+    },
+    "used_solutions": {
+      "label": "Duruşunuzu düzeltmek için bir şey kullandınız mı?",
+      "type": "multi_choice",
+      "n": 24,
+      "counts": {
+        "Hiçbiri": 14,
+        "Hatırlatıcı uygulama": 1,
+        "Ergonomik koltuk": 4,
+        "Giyilebilir cihaz": 0,
+        "Egzersiz": 6,
+        "Diğer": 4
+      }
+    },
+    "non_use_reason": {
+      "label": "Duruşunuzu düzeltmek için bir şey kullanmadıysanız nedeniniz nedir?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "Gerek duymadım": 13,
+        "Kullandım": 5,
+        "Pahalı": 3,
+        "Rahatsız edici": 2,
+        "Bilmiyordum": 1
+      }
+    },
+    "camera_app_willingness": {
+      "label": "Web kamerasıyla duruşunuzu izleyen bir uygulamayı kullanır mıydınız?",
+      "type": "likert_1_5",
+      "n": 24,
+      "scale_min_label": "Kesinlikle hayır (1)",
+      "scale_max_label": "Kesinlikle evet (5)",
+      "counts": {
+        "1": 5,
+        "2": 6,
+        "3": 4,
+        "4": 6,
+        "5": 3
+      }
+    },
+    "important_features": {
+      "label": "Hangi özellikler sizin için önemli?",
+      "type": "multi_choice",
+      "n": 23,
+      "counts": {
+        "Anlık uyarı": 14,
+        "Ek donanım istememesi": 7,
+        "Günlük duruş raporu": 5,
+        "Egzersiz önerisi": 4
+      }
+    },
+    "alert_preference": {
+      "label": "Hangi uyarı şeklini tercih edersiniz?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "Ekran bildirimi": 10,
+        "İkisi de": 10,
+        "Sesli": 4
+      }
+    },
+    "alert_interval": {
+      "label": "Aynı duruşta kaç dakika kalınca uyarı gelmesi uygun olur?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "10 dakika": 7,
+        "20 dakika": 9,
+        "30 dakika": 6,
+        "60 dakika": 2
+      }
+    },
+    "camera_discomfort": {
+      "label": "Kameranın açık olması sizi rahatsız eder mi?",
+      "type": "likert_1_5",
+      "n": 24,
+      "scale_min_label": "Hiç rahatsız etmez (1)",
+      "scale_max_label": "Çok rahatsız eder (5)",
+      "counts": {
+        "1": 2,
+        "2": 2,
+        "3": 5,
+        "4": 6,
+        "5": 9
+      }
+    },
+    "local_privacy_acceptance": {
+      "label": "Veriler kendi bilgisayarınızda kaydedilse ve üçüncü bir tarafla paylaşılmasa bu uygulamayı kullanır mıydınız?",
+      "type": "single_choice",
+      "n": 24,
+      "counts": {
+        "Evet": 9,
+        "Kararsızım": 11,
+        "Hayır": 4
+      }
+    },
+    "open_feedback": {
+      "label": "Böyle bir uygulamadan beklentiniz veya endişeniz nedir?",
+      "type": "open_text",
+      "n": 4,
+      "responses": [
+        "Veri gizliliği",
+        "Endişe: Üçüncü şahısların kamerama ulaşması riski",
+        "Kamera kaydı baya sıkıntılı iş sadece uygulama açıkken izin isteyerek çalışsa dahi bu görüntülerin güvenliğini sağlayabilecek herhangi bir koda veya uygulamaya güvenemem",
+        "Endişem sadece Kameranın bir açıyla beni görüyor olması"
+      ]
+    }
+  }
+}

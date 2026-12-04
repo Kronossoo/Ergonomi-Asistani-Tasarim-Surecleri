@@ -1,0 +1,168 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""
+Yapay Zekâ Destekli Postür Ergonomisi Asistanı — PyInstaller Yapılandırması.
+
+Desteklenen derleme modları (ERGONOMI_BUILD_MODE ortam değişkeni ile):
+  1. onedir  (Varsayılan — hızlı açılış, taşınabilir klasör: dist/ErgonomiAsistani/ErgonomiAsistani.exe)
+  2. onefile (Tek dosya dağıtımı: dist/ErgonomiAsistani.exe)
+
+Örnek kullanım (Windows CMD / PowerShell):
+  set ERGONOMI_BUILD_MODE=onedir  && pyinstaller --noconfirm --clean ergonomi_asistani.spec
+  set ERGONOMI_BUILD_MODE=onefile && pyinstaller --noconfirm --clean ergonomi_asistani.spec
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
+
+block_cipher = None
+
+ROOT = Path(globals().get("SPECPATH", ".")).resolve()
+BUILD_MODE = os.environ.get("ERGONOMI_BUILD_MODE", "onedir").strip().lower()
+if BUILD_MODE not in ("onedir", "onefile"):
+    raise SystemExit(f"Geçersiz ERGONOMI_BUILD_MODE='{BUILD_MODE}'. 'onedir' veya 'onefile' kullanın.")
+
+# 1. MediaPipe gömülü model dosyaları (.tflite, .binarypb), dinamik kütüphaneler ve alt modüller
+mp_datas = collect_data_files("mediapipe", include_py_files=False)
+mp_binaries = collect_dynamic_libs("mediapipe")
+mp_hidden = collect_submodules(
+    "mediapipe",
+    filter=lambda name: not name.startswith(
+        ("mediapipe.model_maker", "mediapipe.tasks.python.test")
+    ),
+    on_error="ignore",
+)
+
+# 2. OpenCV yardımcı veri ve video/kamera DLL dosyaları (Windows ffmpeg / MSMF / DShow desteği)
+cv2_datas = collect_data_files("cv2", include_py_files=False)
+cv2_binaries = collect_dynamic_libs("cv2")
+
+# 3. Uygulama görsel varlıkları (ESOGÜ logosu ve .ico ikonu)
+project_datas = []
+for asset_name in ("esogu_logo.png", "esogu_logo.ico"):
+    asset_file = ROOT / "assets" / asset_name
+    if asset_file.exists():
+        project_datas.append((str(asset_file), "assets"))
+
+datas = project_datas + mp_datas + cv2_datas
+binaries = mp_binaries + cv2_binaries
+
+# 4. Gizli içe aktarımlar (PyQt6, OpenCV, MediaPipe çalışma zamanı ve proje modülleri)
+# Not: mediapipe.python.solutions.drawing_utils üst seviyede matplotlib import ettiği için
+# matplotlib dışlanmamalıdır (excludes listesine eklenmez).
+hiddenimports = [
+    "PyQt6",
+    "PyQt6.sip",
+    "PyQt6.QtCore",
+    "PyQt6.QtGui",
+    "PyQt6.QtWidgets",
+    "cv2",
+    "numpy",
+    "sqlite3",
+    "google.protobuf",
+    "absl",
+    "absl.logging",
+    "attrs",
+    "flatbuffers",
+    "matplotlib",
+    "matplotlib.pyplot",
+    "src",
+    "src.config",
+    "src.database",
+    "src.exercises",
+    "src.notifier",
+    "src.pose_detector",
+    "src.posture_metrics",
+    "src.ui",
+    "src.ui.main_window",
+    "src.ui.consent_dialog",
+] + mp_hidden
+
+excludes = [
+    "pytest",
+    "pptx",
+    "tkinter",
+    "IPython",
+    "jupyter",
+    "notebook",
+]
+
+ico_file = ROOT / "assets" / "esogu_logo.ico"
+icon_arg = str(ico_file) if ico_file.exists() else None
+
+a = Analysis(
+    [str(ROOT / "src" / "main.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+if BUILD_MODE == "onefile":
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.zipfiles,
+        a.datas,
+        [],
+        name="ErgonomiAsistani",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        console=False,  # Pencere modu: arka planda siyah konsol açılmaz
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+        icon=icon_arg,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="ErgonomiAsistani",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,  # Pencere modu: arka planda siyah konsol açılmaz
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+        icon=icon_arg,
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.zipfiles,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="ErgonomiAsistani",
+    )

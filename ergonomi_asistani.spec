@@ -79,6 +79,7 @@ hiddenimports = [
     "src.notifier",
     "src.pose_detector",
     "src.posture_metrics",
+    "src.text_overlay",
     "src.ui",
     "src.ui.main_window",
     "src.ui.consent_dialog",

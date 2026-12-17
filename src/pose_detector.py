@@ -25,6 +25,7 @@ from src.posture_metrics import (
     ViolationType,
     keypoints_from_mediapipe,
 )
+from src.text_overlay import draw_text
 
 
 class MediaPipePoseDetector:
@@ -177,21 +178,21 @@ class SyntheticDemoDetector:
         nose_y = 0.30
         shoulder_half_w = 0.16
         tilt_dy = 0.0
-        phase_text = "DEMO SENARYO: Dik Oturus"
+        phase_text = "DEMO SENARYO: Dik Oturuş"
 
         if 8.0 <= elapsed < 18.0:
             # Kamburlaşma / öne eğilme
             nose_y = 0.39
-            phase_text = "DEMO SENARYO: Kamburlasma / One Egilme"
+            phase_text = "DEMO SENARYO: Kamburlaşma / Öne Eğilme"
         elif 18.0 <= elapsed < 27.0:
             # Ekrana aşırı yaklaşma (omuz genişliği ve burun-omuz mesafesi birlikte büyür)
             shoulder_half_w = 0.21
             nose_y = 0.22
-            phase_text = "DEMO SENARYO: Ekrana Asiri Yaklasma"
+            phase_text = "DEMO SENARYO: Ekrana Aşırı Yaklaşma"
         elif 27.0 <= elapsed < 35.0:
             # Yana kaykılma
             tilt_dy = 0.055
-            phase_text = "DEMO SENARYO: Yana Kaykilma"
+            phase_text = "DEMO SENARYO: Yana Kaykılma"
 
         # Küçük doğal nefes salınımı
         jitter = 0.003 * math.sin(elapsed * 2.5)
@@ -205,16 +206,7 @@ class SyntheticDemoDetector:
         )
 
         canvas = np.full((self.height, self.width, 3), (46, 26, 17), dtype=np.uint8)  # BGR: #111A2E
-        cv2.putText(
-            canvas,
-            phase_text,
-            (20, 36),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.78,
-            (139, 212, 250),
-            2,
-            cv2.LINE_AA,
-        )
+        draw_text(canvas, phase_text, (20, 36), 22, (139, 212, 250), bold=True)
         return canvas, kp
 
     def release(self) -> None:
@@ -236,15 +228,12 @@ def draw_posture_overlay(
     out = np.full((h, w, 3), (46, 26, 17), dtype=np.uint8) if hide_background else frame.copy()
 
     if hide_background:
-        cv2.putText(
+        draw_text(
             out,
-            "GIZLI ONIZLEME MODU (Yalnizca Iskelet - Ham Goruntu Gizlendi)",
+            "GİZLİ ÖNİZLEME MODU (Yalnızca İskelet - Ham Görüntü Gizlendi)",
             (18, 32),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.62,
+            17,
             (218, 204, 191),
-            1,
-            cv2.LINE_AA,
         )
 
     if kp is not None and kp.is_reliable:
@@ -268,27 +257,22 @@ def draw_posture_overlay(
         cv2.rectangle(out, (14, h - 88), (w - 14, h - 14), (24, 33, 20), -1)
         cv2.rectangle(out, (14, h - 88), (w - 14, h - 14), status_color, 2)
         lbl = VIOLATION_LABELS_TR[evaluation.primary_violation]
-        cv2.putText(
+        draw_text(
             out,
             f"Skor: {evaluation.score}/100  |  Durum: {lbl}",
             (28, h - 56),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.70,
+            20,
             (248, 247, 245),
-            2,
-            cv2.LINE_AA,
+            bold=True,
         )
-        cv2.putText(
+        draw_text(
             out,
-            f"Burun-Omuz Dusus: %{evaluation.nose_shoulder_drop_ratio*100:.1f}  |  "
-            f"Omuz Orani: {evaluation.shoulder_width_ratio:.2f}x  |  "
-            f"Omuz Egim: {evaluation.shoulder_tilt_delta_deg:.1f} deg",
+            f"Burun-Omuz Düşüşü: %{evaluation.nose_shoulder_drop_ratio*100:.1f}  |  "
+            f"Omuz Oranı: {evaluation.shoulder_width_ratio:.2f}x  |  "
+            f"Omuz Eğimi: {evaluation.shoulder_tilt_delta_deg:.1f}°",
             (28, h - 26),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
+            15,
             (218, 204, 191),
-            1,
-            cv2.LINE_AA,
         )
 
     return out

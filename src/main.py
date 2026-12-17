@@ -30,11 +30,15 @@ def _ensure_stdio_streams() -> None:
     """
     PyInstaller --windowed (console=False) ile derlenen Windows .exe dosyalarında
     sys.stdout ve sys.stderr None olur. argparse / print çağrılarının çökmesini önler.
+    Çıktı, sistem diline (ör. cp1254) bağlı kalmadan Türkçe karakterler için UTF-8 yapılır.
     """
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 _ensure_stdio_streams()

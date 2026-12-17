@@ -310,7 +310,7 @@ class MainWindow(QMainWindow):
         btn_bar.addWidget(wipe_btn)
         rep_layout.addLayout(btn_bar)
         rep_layout.addStretch()
-        tabs.addTab(rep_tab, "Günlük Rapor & Gizlilik")
+        tabs.addTab(rep_tab, "Günlük Rapor && Gizlilik")  # "&&": Qt tek "&" işaretini kısayol sayar
 
     # --- Olay İşleyiciler ---
     def _ensure_kvkk_consent(self) -> bool:

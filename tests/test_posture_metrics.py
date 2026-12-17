@@ -1,11 +1,16 @@
 """3 duruş göstergesi, kalibrasyon ve sapma süre filtresi birim testleri."""
 
+import math
+
+import pytest
+
 from src.posture_metrics import (
     CalibrationCollector,
     Point2D,
     PoseKeypoints,
     PostureAnalyzer,
     ViolationType,
+    keypoints_from_mediapipe,
 )
 
 
@@ -77,3 +82,37 @@ def test_too_close_and_lateral_tilt_detection():
     assert ViolationType.LATERAL_TILT in ev_tilt.violations
     assert ev_tilt.shoulder_tilt_delta_deg >= 7.0
     assert ev_tilt.recommended_region == "omuz"
+
+
+def _tilted_kp(angle_deg: float, width: int, height: int) -> PoseKeypoints:
+    """Omuz çizgisi piksel düzleminde tam angle_deg eğik olan noktaları üretir."""
+    half_px = 0.16 * width
+    dy = half_px * math.tan(math.radians(angle_deg)) / height
+    return PoseKeypoints(
+        nose=Point2D(0.50, 0.30, 0.99),
+        left_shoulder=Point2D(0.34, 0.56 + dy, 0.99),
+        right_shoulder=Point2D(0.66, 0.56 - dy, 0.99),
+        aspect_ratio=width / height,
+    )
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (640, 480)])
+def test_shoulder_tilt_is_real_angle_for_any_aspect_ratio(width: int, height: int):
+    col = CalibrationCollector(target_frames=1)
+    profile = col.add_sample(_tilted_kp(0.0, width, height))
+    assert profile is not None
+    analyzer = PostureAnalyzer(profile=profile)
+
+    # 5° eğim 7° eşiğinin altındadır; ihlal sayılmamalı
+    ev_small = analyzer.evaluate(_tilted_kp(5.0, width, height), timestamp=1.0)
+    assert ev_small.shoulder_tilt_delta_deg == pytest.approx(5.0, abs=0.05)
+    assert ViolationType.LATERAL_TILT not in ev_small.violations
+
+    ev_large = analyzer.evaluate(_tilted_kp(9.0, width, height), timestamp=2.0)
+    assert ev_large.shoulder_tilt_delta_deg == pytest.approx(9.0, abs=0.05)
+    assert ViolationType.LATERAL_TILT in ev_large.violations
+
+
+def test_keypoints_from_mediapipe_keeps_aspect_ratio():
+    landmarks = [Point2D(0.5, 0.5)] * 33
+    assert keypoints_from_mediapipe(landmarks, aspect_ratio=4 / 3).aspect_ratio == 4 / 3

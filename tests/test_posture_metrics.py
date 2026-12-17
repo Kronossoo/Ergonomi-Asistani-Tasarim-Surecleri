@@ -113,6 +113,41 @@ def test_shoulder_tilt_is_real_angle_for_any_aspect_ratio(width: int, height: in
     assert ViolationType.LATERAL_TILT in ev_large.violations
 
 
+def _scaled_kp(scale: float, drop: float = 0.0) -> PoseKeypoints:
+    """Kameraya yaklaşma/uzaklaşma (scale) ve baş düşmesi (drop) uygulanmış noktalar."""
+    return _make_kp(nose_y=0.56 - 0.26 * scale * (1.0 - drop), half_w=0.16 * scale)
+
+
+def _calibrated_analyzer() -> PostureAnalyzer:
+    profile = CalibrationCollector(target_frames=1).add_sample(_make_kp())
+    assert profile is not None
+    return PostureAnalyzer(profile=profile)
+
+
+def test_slouching_detected_while_close_to_screen():
+    ev = _calibrated_analyzer().evaluate(_scaled_kp(1.25, drop=0.20), timestamp=1.0)
+    assert ev.nose_shoulder_drop_ratio == pytest.approx(0.20, abs=0.001)
+    assert ViolationType.SLOUCHING in ev.violations
+    assert ViolationType.TOO_CLOSE in ev.violations
+
+
+@pytest.mark.parametrize("scale,expected", [(1.25, [ViolationType.TOO_CLOSE]), (0.80, [])])
+def test_distance_change_alone_is_not_slouching(scale: float, expected: list):
+    ev = _calibrated_analyzer().evaluate(_scaled_kp(scale), timestamp=1.0)
+    assert ev.nose_shoulder_drop_ratio == pytest.approx(0.0, abs=0.001)
+    assert ev.violations == expected
+
+
+def test_shoulder_tilt_does_not_inflate_shoulder_width():
+    analyzer = _calibrated_analyzer()
+    angle = math.radians(10.0)
+    # Omuzlar kendi ortası etrafında 10° döner; gerçek genişlik değişmez
+    dx = 0.16 * math.cos(angle)
+    dy = 0.16 * math.sin(angle) * 16 / 9
+    ev = analyzer.evaluate(_make_kp(half_w=dx, tilt_dy=dy), timestamp=1.0)
+    assert ev.shoulder_width_ratio == pytest.approx(1.0, abs=0.001)
+
+
 def test_keypoints_from_mediapipe_keeps_aspect_ratio():
     landmarks = [Point2D(0.5, 0.5)] * 33
     assert keypoints_from_mediapipe(landmarks, aspect_ratio=4 / 3).aspect_ratio == 4 / 3

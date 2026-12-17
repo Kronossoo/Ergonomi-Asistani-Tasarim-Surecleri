@@ -52,6 +52,7 @@ class PoseKeypoints:
     right_shoulder: Point2D
     left_ear: Optional[Point2D] = None
     right_ear: Optional[Point2D] = None
+    aspect_ratio: float = 16 / 9  # Kare genişliği / yüksekliği (açı hesabı için)
 
     @property
     def is_reliable(self) -> bool:
@@ -108,8 +109,10 @@ def extract_raw_metrics(kp: PoseKeypoints) -> RawPostureMetrics:
     shoulder_vec = ls - rs
     shoulder_width = float(np.linalg.norm(shoulder_vec))
 
-    # Omuz çizgisinin yatayla yaptığı açı (sağ ve sol omuz yükseklik farkından)
-    dx = abs(float(kp.left_shoulder.x - kp.right_shoulder.x))
+    # Omuz çizgisinin yatayla yaptığı açı (sağ ve sol omuz yükseklik farkından).
+    # x genişliğe, y yüksekliğe göre normalize olduğundan x en-boy oranıyla düzeltilir;
+    # aksi halde 16:9 görüntüde gerçek 4° eğim 7° ölçülür.
+    dx = abs(float(kp.left_shoulder.x - kp.right_shoulder.x)) * kp.aspect_ratio
     dy = float(kp.left_shoulder.y - kp.right_shoulder.y)
     shoulder_tilt_deg = math.degrees(math.atan2(dy, max(dx, 1e-6)))
 
@@ -297,7 +300,7 @@ class PostureAnalyzer:
         )
 
 
-def keypoints_from_mediapipe(landmarks: Sequence) -> PoseKeypoints:
+def keypoints_from_mediapipe(landmarks: Sequence, aspect_ratio: float = 16 / 9) -> PoseKeypoints:
     """MediaPipe Pose 33 nokta listesinden gerekli üst vücut noktalarını seçer."""
     # MediaPipe indeksleri: 0=Burun, 7=Sol Kulak, 8=Sağ Kulak, 11=Sol Omuz, 12=Sağ Omuz
     def _pt(idx: int) -> Point2D:
@@ -310,4 +313,5 @@ def keypoints_from_mediapipe(landmarks: Sequence) -> PoseKeypoints:
         right_ear=_pt(8),
         left_shoulder=_pt(11),
         right_shoulder=_pt(12),
+        aspect_ratio=aspect_ratio,
     )

@@ -83,7 +83,7 @@ class CalibrationProfile:
 class PostureEvaluation:
     timestamp: float
     raw: RawPostureMetrics
-    nose_shoulder_drop_ratio: float    # Pozitif değer: burun-omuz mesafesi kısaldı
+    nose_shoulder_drop_ratio: float    # Pozitif değer: omuz genişliğine göre burun-omuz mesafesi kısaldı
     shoulder_width_ratio: float        # 1.0 = referans; >1.14 = ekrana yaklaştı
     shoulder_tilt_delta_deg: float     # Referansa göre mutlak eğim farkı (derece)
     score: int                         # 0–100 arası anlık duruş skoru
@@ -106,15 +106,15 @@ def extract_raw_metrics(kp: PoseKeypoints) -> RawPostureMetrics:
     # Görüntü koordinatlarında y aşağı doğru artar; dik duruşta omuz y > burun y
     nose_shoulder_dist = float(max(0.0, shoulder_mid[1] - nose[1]))
 
-    shoulder_vec = ls - rs
-    shoulder_width = float(np.linalg.norm(shoulder_vec))
-
     # Omuz çizgisinin yatayla yaptığı açı (sağ ve sol omuz yükseklik farkından).
     # x genişliğe, y yüksekliğe göre normalize olduğundan x en-boy oranıyla düzeltilir;
     # aksi halde 16:9 görüntüde gerçek 4° eğim 7° ölçülür.
     dx = abs(float(kp.left_shoulder.x - kp.right_shoulder.x)) * kp.aspect_ratio
     dy = float(kp.left_shoulder.y - kp.right_shoulder.y)
     shoulder_tilt_deg = math.degrees(math.atan2(dy, max(dx, 1e-6)))
+
+    # Omuzlar arası gerçek mesafe, görüntü genişliğinin oranı olarak; eğilince yapay olarak uzamaz
+    shoulder_width = math.hypot(dx, dy) / kp.aspect_ratio
 
     return RawPostureMetrics(
         nose_shoulder_dist=nose_shoulder_dist,
@@ -198,12 +198,12 @@ class PostureAnalyzer:
         raw = extract_raw_metrics(kp)
         base = self.profile
 
-        # 1. Burun-omuz mesafesi düşüş oranı
-        drop_ratio = (base.baseline_nose_shoulder_dist - raw.nose_shoulder_dist) / max(
-            base.baseline_nose_shoulder_dist, 1e-4
-        )
-        # 2. Omuz genişliği oranı
+        # 1. Omuz genişliği oranı
         width_ratio = raw.shoulder_width / max(base.baseline_shoulder_width, 1e-4)
+        # 2. Burun-omuz mesafesi düşüş oranı. Ekrana yaklaşınca mesafe de büyüdüğü için
+        #    omuz genişliğine bölünür; yoksa yaklaşma öne eğilmeyi gizler.
+        dist_ratio = raw.nose_shoulder_dist / max(base.baseline_nose_shoulder_dist, 1e-4)
+        drop_ratio = 1.0 - dist_ratio / max(width_ratio, 1e-4)
         # 3. Omuz eğim açısı farkı (mutlak derece)
         tilt_delta = abs(raw.shoulder_tilt_deg - base.baseline_shoulder_tilt_deg)
 

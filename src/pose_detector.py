@@ -184,9 +184,9 @@ class SyntheticDemoDetector:
             nose_y = 0.39
             phase_text = "DEMO SENARYO: Kamburlasma / One Egilme"
         elif 18.0 <= elapsed < 27.0:
-            # Ekrana aşırı yaklaşma
+            # Ekrana aşırı yaklaşma (omuz genişliği ve burun-omuz mesafesi birlikte büyür)
             shoulder_half_w = 0.21
-            nose_y = 0.31
+            nose_y = 0.22
             phase_text = "DEMO SENARYO: Ekrana Asiri Yaklasma"
         elif 27.0 <= elapsed < 35.0:
             # Yana kaykılma

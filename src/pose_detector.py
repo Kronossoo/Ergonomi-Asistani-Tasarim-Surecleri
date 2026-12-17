@@ -128,7 +128,9 @@ class MediaPipePoseDetector:
             pose_landmarks = getattr(result, "pose_landmarks", None)
             if not pose_landmarks:
                 return frame, None
-            kp = keypoints_from_mediapipe(pose_landmarks.landmark)
+            # Kamera istenen çözünürlüğü vermeyebilir; oran gerçek kareden alınır
+            h, w = frame.shape[:2]
+            kp = keypoints_from_mediapipe(pose_landmarks.landmark, aspect_ratio=w / h)
             return frame, kp
         except (AttributeError, TypeError, cv2.error, ValueError, RuntimeError) as exc:
             raise RuntimeError(f"Kare işlenirken görüntü/model hatası oluştu: {exc}") from exc
@@ -199,6 +201,7 @@ class SyntheticDemoDetector:
             right_shoulder=Point2D(0.50 + shoulder_half_w, 0.56 + tilt_dy, 0.99),
             left_ear=Point2D(0.45, nose_y - 0.01, 0.95),
             right_ear=Point2D(0.55, nose_y - 0.01, 0.95),
+            aspect_ratio=self.width / self.height,
         )
 
         canvas = np.full((self.height, self.width, 3), (46, 26, 17), dtype=np.uint8)  # BGR: #111A2E

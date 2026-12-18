@@ -1,0 +1,15 @@
+# Satır sonlarını platformdan bağımsız sabitler.
+# Kabuk betiği CRLF ile checkout edilirse Linux/macOS "\r: command not found" verir.
+* text=auto
+
+*.sh   text eol=lf
+*.py   text eol=lf
+*.yml  text eol=lf
+*.md   text eol=lf
+*.bat  text eol=crlf
+
+*.png  binary
+*.ico  binary
+*.svg  text eol=lf
+*.pdf  binary
+*.pptx binary

@@ -6,14 +6,20 @@ Desteklenen derleme modları (ERGONOMI_BUILD_MODE ortam değişkeni ile):
   1. onedir  (Varsayılan — hızlı açılış, taşınabilir klasör: dist/ErgonomiAsistani/ErgonomiAsistani.exe)
   2. onefile (Tek dosya dağıtımı: dist/ErgonomiAsistani.exe)
 
+Aynı dosya Windows, macOS ve Linux üzerinde çalışır; PyInstaller her zaman
+çalıştığı işletim sistemi için derler (çapraz derleme yapmaz).
+
 Örnek kullanım (Windows CMD / PowerShell):
   set ERGONOMI_BUILD_MODE=onedir  && pyinstaller --noconfirm --clean ergonomi_asistani.spec
-  set ERGONOMI_BUILD_MODE=onefile && pyinstaller --noconfirm --clean ergonomi_asistani.spec
+
+Örnek kullanım (macOS / Linux):
+  ERGONOMI_BUILD_MODE=onedir pyinstaller --noconfirm --clean ergonomi_asistani.spec
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import (
     collect_data_files,
@@ -99,8 +105,27 @@ excludes = [
     "notebook",
 ]
 
-ico_file = ROOT / "assets" / "esogu_logo.ico"
-icon_arg = str(ico_file) if ico_file.exists() else None
+IS_WINDOWS = sys.platform.startswith("win")
+IS_MACOS = sys.platform == "darwin"
+
+
+def _platform_icon() -> str | None:
+    """Her işletim sistemi kendi ikon biçimini ister: Windows .ico, macOS .icns, Linux .png."""
+    if IS_WINDOWS:
+        candidates = ("esogu_logo.ico",)
+    elif IS_MACOS:
+        # .icns yoksa PyInstaller .png dosyasını Pillow ile dönüştürür
+        candidates = ("esogu_logo.icns", "esogu_logo.png")
+    else:
+        candidates = ("esogu_logo.png",)
+    for name in candidates:
+        path = ROOT / "assets" / name
+        if path.exists():
+            return str(path)
+    return None
+
+
+icon_arg = _platform_icon()
 
 a = Analysis(
     [str(ROOT / "src" / "main.py")],
@@ -171,4 +196,25 @@ else:
         upx=False,
         upx_exclude=[],
         name="ErgonomiAsistani",
+    )
+
+# macOS: kamera erişimi yalnızca NSCameraUsageDescription bildiren bir .app paketinde
+# verilir; bu anahtar olmadan macOS uygulamayı kamera açarken sonlandırır.
+if IS_MACOS:
+    app = BUNDLE(
+        coll if BUILD_MODE == "onedir" else exe,
+        name="ErgonomiAsistani.app",
+        icon=icon_arg,
+        bundle_identifier="edu.ogu.ergonomi.asistani",
+        info_plist={
+            "CFBundleDisplayName": "Postür Ergonomisi Asistanı",
+            "CFBundleShortVersionString": "1.0.0",
+            "LSMinimumSystemVersion": "11.0",
+            "NSHighResolutionCapable": True,
+            "LSApplicationCategoryType": "public.app-category.healthcare-fitness",
+            "NSCameraUsageDescription": (
+                "Duruş analizi için kamera görüntüsü yalnızca bu bilgisayarda işlenir; "
+                "kaydedilmez ve hiçbir yere gönderilmez."
+            ),
+        },
     )

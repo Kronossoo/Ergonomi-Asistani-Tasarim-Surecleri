@@ -57,6 +57,22 @@ from src.posture_metrics import (
 from src.ui.consent_dialog import KvkkConsentDialog
 
 
+def _format_duration(seconds: float) -> str:
+    """Saniyeyi "2 sa 25 dk" biçiminde okunur süreye çevirir."""
+    minutes = int(round(seconds / 60))
+    if minutes < 1:
+        return "1 dakikadan az"
+    hours, minutes = divmod(minutes, 60)
+    if hours and minutes:
+        return f"{hours} sa {minutes} dk"
+    return f"{hours} sa" if hours else f"{minutes} dk"
+
+
+def _score_color(score: float) -> str:
+    """Canlı skor göstergesiyle aynı renkler."""
+    return "#0D7C70" if score >= 75 else ("#E8920C" if score >= 50 else "#C53030")
+
+
 class MainWindow(QMainWindow):
     def __init__(self, config: AppConfig, demo_mode: bool = False) -> None:
         super().__init__()
@@ -89,6 +105,7 @@ class MainWindow(QMainWindow):
         self.is_calibrating = False
         self.is_monitoring = False
         self._last_log_time = 0.0
+        self._closing = False
 
         saved_profile = self.db.get_latest_calibration()
         self.analyzer: Optional[PostureAnalyzer] = (
@@ -298,6 +315,7 @@ class MainWindow(QMainWindow):
 
         self.report_label = QLabel()
         self.report_label.setStyleSheet("font-size: 14px; background: white; padding: 16px; border-radius: 8px; border: 1px solid #DCE4EA;")
+        self.report_label.setWordWrap(True)
         rep_layout.addWidget(self.report_label)
 
         btn_bar = QHBoxLayout()
@@ -314,6 +332,10 @@ class MainWindow(QMainWindow):
         rep_layout.addLayout(btn_bar)
         rep_layout.addStretch()
         tabs.addTab(rep_tab, "Günlük Rapor && Gizlilik")  # "&&": Qt tek "&" işaretini kısayol sayar
+        # Rapor sekmesine her geçişte güncel veriler gösterilir
+        self._tabs = tabs
+        self._report_tab = rep_tab
+        tabs.currentChanged.connect(self._on_tab_changed)
 
     # --- Olay İşleyiciler ---
     def _ensure_kvkk_consent(self) -> bool:
@@ -507,16 +529,52 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Kaydedildi", f"'{ex.title}' yerel günlüğe kaydedildi.")
 
     def _refresh_daily_report(self) -> None:
-        s = self.db.get_daily_summary()
-        top_lbl = VIOLATION_LABELS_TR.get(ViolationType(s["en_sik_ihlal"]), s["en_sik_ihlal"])
+        s = self.db.get_daily_summary(sample_seconds=self.config.log_interval_seconds)
+        if s["kayit_sayisi"] == 0:
+            self.report_label.setText(
+                f"<b>Tarih:</b> {s['tarih_tr']}<br><br>"
+                "Bugün için henüz duruş kaydı yok. Kamerayı başlatıp izleme yaptıkça "
+                "rapor burada oluşur.<br>"
+                f"<b>Tamamlanan Egzersiz:</b> {s['tamamlanan_egzersiz']}"
+            )
+            return
+
+        violations = sorted(s["ihlal_sureleri_sn"].items(), key=lambda kv: kv[1], reverse=True)
+        violation_lines = "".join(
+            f"&nbsp;&nbsp;• {self._violation_label(code)}: {_format_duration(sec)}<br>"
+            for code, sec in violations
+        ) or "&nbsp;&nbsp;• Yok — tebrikler!<br>"
+        hourly = " &nbsp;·&nbsp; ".join(
+            f"{hour:02d}:00 <b style='color:{_score_color(avg)}'>{avg}</b>"
+            for hour, avg in s["saatlik_ortalama"].items()
+        )
+
         self.report_label.setText(
-            f"<b>Tarih:</b> {s['tarih']}<br>"
-            f"<b>Toplam Kayıt:</b> {s['kayit_sayisi']}<br>"
-            f"<b>Günlük Ortalama Skor:</b> {s['ortalama_skor']} / 100 (En düşük: {s['min_skor']})<br>"
-            f"<b>Tespit Edilen İhlal Sayısı:</b> {s['ihlal_sayisi']} (En sık: {top_lbl})<br>"
-            f"<b>Gönderilen Uyarı:</b> {s['toplam_uyari']}<br>"
+            f"<b>Tarih:</b> {s['tarih_tr']}<br><br>"
+            f"<b>İzlenen Süre:</b> {_format_duration(s['izleme_sn'])}<br>"
+            f"<b>Düzgün Duruş:</b> {_format_duration(s['duzgun_sn'])} (%{s['duzgun_yuzde']})<br>"
+            f"<b>En Uzun Düzgün Seri:</b> {_format_duration(s['en_uzun_seri_sn'])}<br>"
+            f"<b>Günlük Ortalama Skor:</b> {s['ortalama_skor']} / 100 (En düşük: {s['min_skor']})<br><br>"
+            f"<b>Hatalı Duruş Süreleri:</b><br>{violation_lines}<br>"
+            f"<b>Saatlik Ortalama Skor:</b><br>{hourly}<br><br>"
+            f"<b>Gönderilen Uyarı:</b> {s['toplam_uyari']} &nbsp;&nbsp; "
             f"<b>Tamamlanan Egzersiz:</b> {s['tamamlanan_egzersiz']}"
         )
+
+    def _on_tab_changed(self, index: int) -> None:
+        # Pencere kapanırken Qt sekmeleri silerken de bu sinyali gönderir; o anda
+        # veri tabanı kapalı olduğundan rapor yenilenmez.
+        if self._closing:
+            return
+        if self._tabs.widget(index) is self._report_tab:
+            self._refresh_daily_report()
+
+    @staticmethod
+    def _violation_label(code: str) -> str:
+        try:
+            return VIOLATION_LABELS_TR[ViolationType(code)]
+        except ValueError:
+            return code
 
     def _wipe_all_data(self) -> None:
         ans = QMessageBox.question(
@@ -534,6 +592,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Silindi", "Tüm yerel verileriniz kalıcı olarak silindi.")
 
     def closeEvent(self, event) -> None:
+        self._closing = True
         self.stop_monitoring()
         self.db.close()
         super().closeEvent(event)

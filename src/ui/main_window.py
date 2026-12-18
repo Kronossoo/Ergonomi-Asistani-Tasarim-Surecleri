@@ -83,7 +83,9 @@ class MainWindow(QMainWindow):
             if demo_mode
             else MediaPipePoseDetector(config.camera_index, config.frame_width, config.frame_height)
         )
-        self.calibrator = CalibrationCollector(config.calibration_frames)
+        self.calibrator = CalibrationCollector(
+            config.calibration_frames, timeout_seconds=config.calibration_timeout_seconds
+        )
         self.is_calibrating = False
         self.is_monitoring = False
         self._last_log_time = 0.0
@@ -216,6 +218,7 @@ class MainWindow(QMainWindow):
         self.score_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #0D7C70;")
         self.status_label = QLabel("Durum: Beklemede")
         self.status_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #4A5568;")
+        self.status_label.setWordWrap(True)  # Uzun kalibrasyon mesajları pencereyi genişletmesin
         self.m1_label = QLabel("1. Burun–Omuz Düşüşü: —")
         self.m2_label = QLabel("2. Omuz Genişliği Oranı: —")
         self.m3_label = QLabel("3. Omuz Eğim Açısı: —")
@@ -363,10 +366,47 @@ class MainWindow(QMainWindow):
             self.toggle_monitoring()
             if not self.is_monitoring:
                 return
-        self.calibrator.reset()
+        self.calibrator.start(time.time())
         self.is_calibrating = True
         self.calib_bar.setValue(0)
         self.calib_bar.setFormat("Lütfen dik oturun... (%p%)")
+        self.status_label.setText("Durum: Kalibrasyon yapılıyor")
+
+    def _calibration_frame(self, kp, now: float) -> None:
+        profile = self.calibrator.add_frame(kp, now)
+        self.calib_bar.setValue(int(self.calibrator.progress * 100))
+        if profile is not None:
+            self.is_calibrating = False
+            self.db.save_calibration(profile)
+            self.analyzer = self._build_analyzer(profile)
+            self.calib_bar.setFormat("Kalibrasyon Tamamlandı")
+            self.status_label.setText("Durum: Kalibrasyon tamamlandı")
+            return
+        if self.calibrator.last_problem:
+            self.status_label.setText(f"Durum: {self.calibrator.last_problem}")
+        else:
+            self.status_label.setText("Durum: Kalibrasyon yapılıyor")
+        if self.calibrator.timed_out(now):
+            self._fail_calibration(self.calibrator.last_problem)
+
+    def _fail_calibration(self, reason: Optional[str]) -> None:
+        # Önce bayrak indirilir: uyarı penceresi açıkken zamanlayıcı yeni kare işlemeye devam eder
+        self.is_calibrating = False
+        if self.analyzer is not None:
+            self.calib_bar.setValue(100)
+            self.calib_bar.setFormat("Önceki Kalibrasyon Kullanılıyor")
+        else:
+            self.calib_bar.setValue(0)
+            self.calib_bar.setFormat("Kalibrasyon Bekleniyor (%p%)")
+        self.status_label.setText("Durum: Kalibrasyon tamamlanamadı")
+        seconds = int(self.calibrator.timeout_seconds)
+        QMessageBox.warning(
+            self,
+            "Kalibrasyon Tamamlanamadı",
+            f"{seconds} saniye içinde yeterli net görüntü alınamadı.\n\n"
+            f"{reason or 'Yüzünüzün ve iki omzunuzun kamerada net göründüğünden emin olun.'}\n\n"
+            "Hazır olduğunuzda 'Dik Duruş Kalibrasyonu Yap' düğmesine tekrar basın.",
+        )
 
     def _on_hide_preview_toggled(self, checked: bool) -> None:
         self.config.hide_camera_preview = checked
@@ -399,23 +439,19 @@ class MainWindow(QMainWindow):
             )
             return
 
+        now = time.time()
         if frame is None:
+            if self.is_calibrating and self.calibrator.timed_out(now):
+                self._fail_calibration("Kameradan görüntü alınamıyor. Kameranın açık olduğunu kontrol edin.")
             return
 
-        now = time.time()
         evaluation = None
 
         try:
-            if kp is not None and kp.is_reliable:
-                if self.is_calibrating:
-                    profile = self.calibrator.add_sample(kp)
-                    self.calib_bar.setValue(int(self.calibrator.progress * 100))
-                    if profile is not None:
-                        self.is_calibrating = False
-                        self.db.save_calibration(profile)
-                        self.analyzer = self._build_analyzer(profile)
-                        self.calib_bar.setFormat("Kalibrasyon Tamamlandı")
-                elif self.analyzer is not None:
+            if self.is_calibrating:
+                self._calibration_frame(kp, now)
+            elif kp is not None and kp.is_reliable:
+                if self.analyzer is not None:
                     evaluation = self.analyzer.evaluate(kp, now)
                     self._update_metrics_ui(evaluation)
 

@@ -15,16 +15,18 @@
 ├── Yapay Zekâ Destekli Ergonomi Asistanı – Planlama Fazı.pptx# Planlama Fazı Sunumu
 ├── Yapay Zekâ Destekli Ergonomi Asistanı – Analiz Fazı.pptx  # Analiz Fazı Sunumu (otomatik üretilir)
 ├── veriler.pdf                                               # Pilot anket çıktısı (N=24)
-├── ergonomi_asistani.spec                                    # PyInstaller Windows .exe yapılandırması
+├── ergonomi_asistani.spec                                    # PyInstaller yapılandırması (Windows/macOS/Linux)
 ├── requirements.txt                                          # Sabitlenmiş bağımlılıklar (mediapipe==0.10.21)
 ├── .github/workflows/
-│   └── build-windows-exe.yml                                 # GitHub Actions otomatik Windows .exe derleyici
+│   ├── build-windows-exe.yml                                 # GitHub Actions otomatik Windows .exe derleyici
+│   └── build-linux-macos.yml                                 # Ubuntu testleri + Linux/macOS paketleme
 ├── assets/
 │   ├── esogu_logo.png
 │   └── esogu_logo.ico                                        # Çoklu çözünürlüklü Windows .exe ikonu
 ├── scripts/
 │   ├── generate_icon.py                                      # PNG -> .ico ikon üretici
-│   └── build_windows.bat                                     # Tek tıkla Windows .exe derleme betiği
+│   ├── build_windows.bat                                     # Tek tıkla Windows .exe derleme betiği
+│   └── build_unix.sh                                         # Ubuntu/Linux ve macOS derleme betiği
 ├── anket_analiz/                                             # Tekrar çalıştırılabilir anket + sunum boru hattı
 │   ├── data/
 │   │   ├── anket_ozet_24.json                                # veriler.pdf (24 yanıt) yapılandırılmış veri
@@ -92,7 +94,44 @@ Proje GitHub'a gönderildiğinde `.github/workflows/build-windows-exe.yml` iş a
   ```
 - **Yerel Veri Tabanı Konumu:** Salt-okunur dizinlerde yetki hatası oluşmaması için SQLite verileri otomatik olarak kullanıcı dizininde tutulur:
   - **Windows:** `%LOCALAPPDATA%\ErgonomiAsistani\ergonomi.db`
-  - **Linux:** `~/.local/share/ergonomi_asistani/ergonomi.db`
+  - **macOS:** `~/Library/Application Support/ErgonomiAsistani/ergonomi.db`
+  - **Linux:** `$XDG_DATA_HOME/ergonomi_asistani/ergonomi.db` (`~/.local/share/...`)
+
+---
+
+## 1.B Ubuntu / Linux ve macOS Üzerinde Paketleme
+
+PyInstaller çapraz derleme yapmaz: her işletim sistemi kendi üzerinde derlenir. Aynı
+`ergonomi_asistani.spec` dosyası üç platformda da çalışır; ikon biçimini ve macOS
+uygulama paketini kendisi seçer.
+
+### Ubuntu 22.04 / 24.04
+```bash
+# Qt6 ve OpenCV çalışma zamanı kütüphaneleri (tek seferlik)
+sudo apt install -y python3-venv libgl1 libegl1 libxkbcommon-x11-0 \
+     libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libnotify-bin
+
+bash scripts/build_unix.sh            # onedir (önerilen)
+bash scripts/build_unix.sh onefile    # tek dosya
+```
+Çıktı: `dist/ErgonomiAsistani/ErgonomiAsistani` (taşınabilir klasör) ve kamerasız
+sunum için `dist/ErgonomiAsistani/demo_modunda_calistir.sh`.
+
+### macOS 11+
+```bash
+bash scripts/build_unix.sh
+```
+Çıktı: `dist/ErgonomiAsistani.app`. Paket, `Info.plist` içinde
+`NSCameraUsageDescription` anahtarını taşır; macOS kamera iznini bu açıklama
+olmadan vermez. Uygulama ilk açılışta bir kez kamera izni ister.
+
+> **Not:** İmzasız bir `.app` ilk açılışta Gatekeeper tarafından engellenebilir;
+> **Sağ tık → Aç** ile bir defaya mahsus onaylamanız yeterlidir.
+
+### Her İki Platformda Otomatik Üretim
+`.github/workflows/build-linux-macos.yml` iş akışı her gönderimde Ubuntu üzerinde
+testleri koşar, ardından Ubuntu ve macOS paketlerini **Actions → Artifacts**
+bölümüne yükler.
 
 ---
 

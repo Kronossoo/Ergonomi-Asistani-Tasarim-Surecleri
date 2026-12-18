@@ -2,8 +2,8 @@
 Yerel SQLite veri depolama katmanı (Tablo 7 ve DFD-1: D1, D2, D3).
 
 Gizlilik ilkesi (NFR-02):
-- Yalnızca zaman damgalı duruş skorları, ihlal türleri, kalibrasyon referansı
-  ve tamamlanan egzersiz kayıtları saklanır.
+- Yalnızca zaman damgalı duruş skorları, ihlal türleri, kalibrasyon referansı,
+  tamamlanan egzersiz kayıtları ve kullanıcının uyarı tercihleri saklanır.
 - Ham kamera kareleri kesinlikle veri tabanına veya diske yazılmaz.
 - KVKK kapsamında tek komutla tüm kullanıcı verileri kalıcı olarak silinebilir.
 """
@@ -88,6 +88,12 @@ class LocalDatabase:
                 egzersiz_kodu TEXT NOT NULL,
                 tamamlanma_tarihi TEXT NOT NULL,
                 FOREIGN KEY (egzersiz_kodu) REFERENCES egzersiz(kod)
+            );
+
+            CREATE TABLE IF NOT EXISTS ayarlar (
+                anahtar TEXT PRIMARY KEY,
+                deger TEXT NOT NULL,
+                guncelleme_tarihi TEXT NOT NULL
             );
             """
         )
@@ -267,6 +273,25 @@ class LocalDatabase:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    # --- Kullanıcı Tercihleri (uygulama yeniden açıldığında korunur) ---
+    def get_preferences(self) -> Dict[str, str]:
+        """Kayıtlı uyarı ve gizlilik tercihlerini anahtar-değer olarak döndürür."""
+        rows = self._conn.execute("SELECT anahtar, deger FROM ayarlar").fetchall()
+        return {str(r["anahtar"]): str(r["deger"]) for r in rows}
+
+    def save_preference(self, key: str, value: Any) -> None:
+        """Tek bir tercihi yazar; anahtar daha önce kayıtlıysa değerini günceller."""
+        self._conn.execute(
+            """
+            INSERT INTO ayarlar (anahtar, deger, guncelleme_tarihi) VALUES (?, ?, ?)
+            ON CONFLICT(anahtar) DO UPDATE SET
+                deger = excluded.deger,
+                guncelleme_tarihi = excluded.guncelleme_tarihi
+            """,
+            (key, str(value), datetime.now(timezone.utc).isoformat()),
+        )
+        self._conn.commit()
+
     # --- KVKK Veri Silme Hakkı (FR-06) ---
     def delete_all_user_data(self) -> None:
         self._conn.executescript(
@@ -275,6 +300,7 @@ class LocalDatabase:
             DELETE FROM kalibrasyon_profili;
             DELETE FROM egzersiz_gecmisi;
             DELETE FROM kvkk_onay;
+            DELETE FROM ayarlar;
             """
         )
         self._conn.commit()

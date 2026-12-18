@@ -14,7 +14,7 @@ SRS kapsamı:
 from __future__ import annotations
 
 import time
-from typing import Optional, Tuple
+from typing import Callable, Iterable, Optional, Tuple
 
 import cv2
 from PyQt6.QtCore import Qt, QTimer
@@ -113,6 +113,15 @@ STATIC_INTERVAL_OPTIONS: Tuple[Tuple[str, int], ...] = (
 )
 
 
+# Kalıcı tercihler: AppConfig alanı, veri tabanı anahtarı ve metinden geri dönüşüm
+PREFERENCE_FIELDS: Tuple[Tuple[str, str, Callable[[str], object]], ...] = (
+    ("alert_mode", "uyari_sekli", str),
+    ("static_posture_minutes", "sabit_durus_dakika", int),
+    ("bad_posture_grace_seconds", "tolerans_saniye", float),
+    ("hide_camera_preview", "gizli_onizleme", lambda v: v in ("1", "True", "true")),
+)
+
+
 def _select_by_data(combo: QComboBox, value: object, fallback_index: int) -> None:
     """Yapılandırmadaki değeri açılır listede seçer; listede yoksa varsayılana döner."""
     index = combo.findData(value)
@@ -120,11 +129,18 @@ def _select_by_data(combo: QComboBox, value: object, fallback_index: int) -> Non
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, config: AppConfig, demo_mode: bool = False) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        demo_mode: bool = False,
+        cli_overrides: Optional[Iterable[str]] = None,
+    ) -> None:
         super().__init__()
         self.config = config
         self.demo_mode = demo_mode
         self.db = LocalDatabase(config.db_path)
+        # Önceki oturumun tercihleri yüklenir; komut satırından açıkça verilenler korunur
+        self._load_saved_preferences(cli_overrides or ())
 
         self.setWindowTitle("Yapay Zekâ Destekli Postür Ergonomisi Asistanı")
         self.resize(1200, 780)
@@ -523,28 +539,52 @@ class MainWindow(QMainWindow):
 
     def _on_hide_preview_toggled(self, checked: bool) -> None:
         self.config.hide_camera_preview = checked
+        self._save_preference("hide_camera_preview")
 
     def _on_alert_mode_changed(self, _idx: int = 0) -> None:
         mode = str(self.alert_mode_cb.currentData())
         self.config.alert_mode = mode
         self.notifier.set_mode(mode)
+        self._save_preference("alert_mode")
 
     def _on_interval_changed(self, _idx: int = 0) -> None:
         mins = int(self.interval_cb.currentData())
         self.config.static_posture_minutes = mins
         if self.analyzer:
             self.analyzer.static_posture_minutes = mins
+        self._save_preference("static_posture_minutes")
 
     def _on_grace_changed(self, val: int) -> None:
         self.config.bad_posture_grace_seconds = float(val)
         if self.analyzer:
             self.analyzer.bad_posture_grace_seconds = float(val)
+        self._save_preference("bad_posture_grace_seconds")
 
     def _apply_alert_preferences(self) -> None:
         """Arayüzde seçili uyarı tercihlerini yapılandırmaya ve analiz motoruna yazar."""
         self._on_alert_mode_changed()
         self._on_interval_changed()
         self._on_grace_changed(self.grace_spin.value())
+
+    def _load_saved_preferences(self, cli_overrides: Iterable[str]) -> None:
+        """Veri tabanındaki tercihleri yapılandırmaya uygular (KVKK silmesinden sonra boştur)."""
+        overrides = set(cli_overrides)
+        saved = self.db.get_preferences()
+        for field_name, key, cast in PREFERENCE_FIELDS:
+            if field_name in overrides or key not in saved:
+                continue
+            try:
+                setattr(self.config, field_name, cast(saved[key]))
+            except (TypeError, ValueError):
+                continue  # Bozuk bir kayıt varsayılanın yerine geçmesin
+
+    def _save_preference(self, field_name: str) -> None:
+        """Yapılandırmadaki güncel değeri kalıcı ayarlara yazar."""
+        for name, key, _cast in PREFERENCE_FIELDS:
+            if name == field_name:
+                value = getattr(self.config, name)
+                self.db.save_preference(key, int(value) if isinstance(value, bool) else value)
+                return
 
     def _process_frame(self) -> None:
         try:
@@ -675,7 +715,8 @@ class MainWindow(QMainWindow):
         ans = QMessageBox.question(
             self,
             "KVKK Veri Silme Onayı",
-            "Tüm duruş logları, kalibrasyon profili ve egzersiz geçmişi kalıcı olarak silinsin mi?",
+            "Tüm duruş logları, kalibrasyon profili, egzersiz geçmişi ve kayıtlı "
+            "uyarı tercihleri kalıcı olarak silinsin mi?",
         )
         if ans == QMessageBox.StandardButton.Yes:
             self.stop_monitoring()

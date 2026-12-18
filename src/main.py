@@ -20,6 +20,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Iterable
 
 # Doğrudan `python src/main.py` ile çalıştırıldığında proje kökünü sys.path'e ekle
 if __package__ in (None, "") and not getattr(sys, "frozen", False):
@@ -132,7 +133,7 @@ def run_headless(config: AppConfig, demo_mode: bool, duration_sec: float) -> Non
         )
 
 
-def run_gui(config: AppConfig, demo_mode: bool) -> None:
+def run_gui(config: AppConfig, demo_mode: bool, cli_overrides: Iterable[str] = ()) -> None:
     try:
         from PyQt6.QtWidgets import QApplication, QMessageBox
     except ImportError:
@@ -162,7 +163,7 @@ def run_gui(config: AppConfig, demo_mode: bool) -> None:
     try:
         from src.ui.main_window import MainWindow
 
-        win = MainWindow(config=config, demo_mode=demo_mode)
+        win = MainWindow(config=config, demo_mode=demo_mode, cli_overrides=cli_overrides)
         win.show()
         sys.exit(app.exec())
     except Exception as exc:
@@ -182,20 +183,26 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=14.0, help="Başsız mod çalışma süresi (saniye)")
     parser.add_argument("--camera", type=int, default=0, help="OpenCV kamera indeksi")
     parser.add_argument("--db", type=Path, default=default_db_path(), help="Yerel SQLite dosya yolu")
-    parser.add_argument("--interval", type=int, choices=[10, 20, 30, 60], default=20, help="Sabit duruş uyarı aralığı (dk)")
-    parser.add_argument("--alert-mode", choices=["both", "visual", "audio"], default="both", help="Uyarı kanalı")
+    parser.add_argument("--interval", type=int, choices=[10, 20, 30, 60], default=None,
+                        help="Sabit duruş uyarı aralığı (dk) — verilmezse kayıtlı tercih kullanılır")
+    parser.add_argument("--alert-mode", choices=["both", "visual", "audio"], default=None,
+                        help="Uyarı kanalı — verilmezse kayıtlı tercih kullanılır")
     args = parser.parse_args()
 
-    cfg = AppConfig(
-        db_path=args.db,
-        camera_index=args.camera,
-        static_posture_minutes=args.interval,
-        alert_mode=args.alert_mode,
-    )
+    # Yalnızca açıkça verilen bayraklar kayıtlı tercihin yerine geçer
+    overrides = set()
+    cfg = AppConfig(db_path=args.db, camera_index=args.camera)
+    if args.interval is not None:
+        cfg.static_posture_minutes = args.interval
+        overrides.add("static_posture_minutes")
+    if args.alert_mode is not None:
+        cfg.alert_mode = args.alert_mode
+        overrides.add("alert_mode")
+
     if args.headless:
         run_headless(cfg, demo_mode=args.demo, duration_sec=args.duration)
     else:
-        run_gui(cfg, demo_mode=args.demo)
+        run_gui(cfg, demo_mode=args.demo, cli_overrides=overrides)
 
 
 if __name__ == "__main__":

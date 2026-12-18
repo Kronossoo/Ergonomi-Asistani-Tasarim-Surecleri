@@ -14,7 +14,7 @@ SRS kapsamı:
 from __future__ import annotations
 
 import time
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 from PyQt6.QtCore import Qt, QTimer
@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -55,6 +56,8 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
+from src.ui.theme import add_shadow, app_stylesheet, score_color
+from src.ui.widgets import ScoreRing
 
 
 def _format_duration(seconds: float) -> str:
@@ -68,9 +71,30 @@ def _format_duration(seconds: float) -> str:
     return f"{hours} sa" if hours else f"{minutes} dk"
 
 
-def _score_color(score: float) -> str:
-    """Canlı skor göstergesiyle aynı renkler."""
-    return "#0D7C70" if score >= 75 else ("#E8920C" if score >= 50 else "#C53030")
+def _card(title: str) -> Tuple[QFrame, QVBoxLayout]:
+    """Gölgeli, başlıklı kart çerçevesi ve iç yerleşimi."""
+    card = QFrame()
+    card.setObjectName("Card")
+    add_shadow(card)
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(18, 16, 18, 18)
+    layout.setSpacing(10)
+    heading = QLabel(title.upper())
+    heading.setObjectName("CardTitle")
+    layout.addWidget(heading)
+    return card, layout
+
+
+def _page_header(title: str, subtitle: str) -> QVBoxLayout:
+    box = QVBoxLayout()
+    box.setSpacing(2)
+    t = QLabel(title)
+    t.setObjectName("PageTitle")
+    s = QLabel(subtitle)
+    s.setObjectName("PageSubtitle")
+    box.addWidget(t)
+    box.addWidget(s)
+    return box
 
 
 class MainWindow(QMainWindow):
@@ -81,17 +105,9 @@ class MainWindow(QMainWindow):
         self.db = LocalDatabase(config.db_path)
 
         self.setWindowTitle("Yapay Zekâ Destekli Postür Ergonomisi Asistanı")
-        self.resize(1120, 720)
-        self.setStyleSheet(
-            """
-            QMainWindow, QWidget { background-color: #F5F7F8; color: #14213D; font-family: 'DejaVu Sans', sans-serif; }
-            QFrame#Card { background-color: #FFFFFF; border: 1px solid #DCE4EA; border-radius: 10px; }
-            QPushButton#Primary { background-color: #0D7C70; color: white; font-weight: bold; padding: 9px 16px; border-radius: 6px; }
-            QPushButton#Primary:hover { background-color: #0A635A; }
-            QPushButton#Warn { background-color: #E8920C; color: white; font-weight: bold; padding: 9px 16px; border-radius: 6px; }
-            QPushButton#Danger { background-color: #C53030; color: white; font-weight: bold; padding: 9px 16px; border-radius: 6px; }
-            """
-        )
+        self.resize(1200, 780)
+        self.setMinimumSize(1080, 700)
+        self.setStyleSheet(app_stylesheet())
 
         # Dedektör ve analiz bileşenleri
         self.detector = (
@@ -169,54 +185,67 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self) -> None:
         tabs = QTabWidget()
+        tabs.setDocumentMode(True)
         self.setCentralWidget(tabs)
+
+        # Sekme çubuğunun solunda uygulama adı, sağında gizlilik rozeti
+        brand = QLabel("◆  Postür Asistanı")
+        brand.setObjectName("Brand")
+        tabs.setCornerWidget(brand, Qt.Corner.TopLeftCorner)
+        corner = QWidget()
+        corner.setObjectName("TabCorner")
+        corner_l = QHBoxLayout(corner)
+        corner_l.setContentsMargins(0, 6, 16, 0)
+        privacy_badge = QLabel("●  Çevrimdışı · %100 Yerel")
+        privacy_badge.setObjectName("Badge")
+        privacy_badge.setToolTip("Kamera görüntüsü yalnızca bu bilgisayarda işlenir, hiçbir yere gönderilmez ve kaydedilmez.")
+        corner_l.addWidget(privacy_badge)
+        tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
 
         # --- Sekme 1: Canlı İzleme ---
         live_tab = QWidget()
+        live_tab.setObjectName("Page")
         live_layout = QHBoxLayout(live_tab)
-        live_layout.setContentsMargins(16, 16, 16, 16)
-        live_layout.setSpacing(16)
+        live_layout.setContentsMargins(22, 20, 22, 20)
+        live_layout.setSpacing(20)
 
         # Sol: Video / İskelet görünümü + alt gizlilik çubuğu
         left_col = QVBoxLayout()
-        self.video_label = QLabel("İzlemeyi başlatmak için sağdaki 'Kamerayı Başlat' butonuna tıklayın.\n(%100 Yerel İşleme — Ham Görüntü Kaydedilmez)")
-        self.video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.video_label.setMinimumSize(680, 460)
-        self.video_label.setStyleSheet(
-            "background-color: #111A2E; color: #BFCCDA; font-size: 14px; border-radius: 10px;"
+        left_col.setSpacing(12)
+        self.video_label = QLabel(
+            "Kamera kapalı\n\n"
+            "İzlemeyi başlatmak için sağdaki 'Kamerayı Başlat' düğmesine basın.\n"
+            "Görüntü yalnızca bu bilgisayarda işlenir ve kaydedilmez."
         )
+        self.video_label.setObjectName("Video")
+        self.video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.video_label.setMinimumSize(660, 460)
         left_col.addWidget(self.video_label, 1)
 
-        privacy_bar = QHBoxLayout()
-        self.hide_preview_cb = QCheckBox("Gizli Önizleme (Kamera görüntüsünü gizle, yalnızca iskeleti göster)")
+        self.hide_preview_cb = QCheckBox("Gizli önizleme: kamera görüntüsünü gizle, yalnızca iskeleti göster")
         self.hide_preview_cb.setChecked(self.config.hide_camera_preview)
         self.hide_preview_cb.toggled.connect(self._on_hide_preview_toggled)
-        privacy_bar.addWidget(self.hide_preview_cb)
-        privacy_bar.addStretch()
-        privacy_badge = QLabel("● Çevrimdışı / %100 Yerel")
-        privacy_badge.setStyleSheet("color: #0D7C70; font-weight: bold;")
-        privacy_bar.addWidget(privacy_badge)
-        left_col.addLayout(privacy_bar)
+        left_col.addWidget(self.hide_preview_cb)
 
         live_layout.addLayout(left_col, 3)
 
         # Sağ: Kontrol ve metrik kartları
         right_col = QVBoxLayout()
-        right_col.setSpacing(12)
+        right_col.setSpacing(16)
 
         # Kontrol Kartı
-        ctrl_card = QFrame()
-        ctrl_card.setObjectName("Card")
-        ctrl_l = QVBoxLayout(ctrl_card)
-        ctrl_l.addWidget(QLabel("<b>İzleme ve Kalibrasyon Kontrolü</b>"))
+        ctrl_card, ctrl_l = _card("İzleme ve Kalibrasyon")
 
         self.toggle_btn = QPushButton("Kamerayı Başlat" + (" (Demo)" if self.demo_mode else ""))
         self.toggle_btn.setObjectName("Primary")
+        self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.clicked.connect(self.toggle_monitoring)
         ctrl_l.addWidget(self.toggle_btn)
 
-        self.calib_btn = QPushButton("Dik Duruş Kalibrasyonu Yap (30 Kare)")
-        self.calib_btn.setObjectName("Warn")
+        self.calib_btn = QPushButton("Dik Duruş Kalibrasyonu Yap")
+        self.calib_btn.setObjectName("Secondary")
+        self.calib_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.calib_btn.setToolTip("Dik oturun; uygulama birkaç saniyede referans duruşunuzu kaydeder.")
         self.calib_btn.clicked.connect(self.start_calibration)
         ctrl_l.addWidget(self.calib_btn)
 
@@ -228,26 +257,41 @@ class MainWindow(QMainWindow):
         right_col.addWidget(ctrl_card)
 
         # Skor & 3 Gösterge Kartı
-        metric_card = QFrame()
-        metric_card.setObjectName("Card")
-        m_l = QVBoxLayout(metric_card)
-        self.score_label = QLabel("Duruş Skoru: — / 100")
-        self.score_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #0D7C70;")
+        metric_card, m_l = _card("Canlı Duruş")
+        top = QHBoxLayout()
+        top.setSpacing(18)
+        self.score_ring = ScoreRing(diameter=116)
+        top.addWidget(self.score_ring, 0, Qt.AlignmentFlag.AlignTop)
+        side = QVBoxLayout()
+        side.setSpacing(10)
         self.status_label = QLabel("Durum: Beklemede")
-        self.status_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #4A5568;")
+        self.status_label.setObjectName("Status")
         self.status_label.setWordWrap(True)  # Uzun kalibrasyon mesajları pencereyi genişletmesin
-        self.m1_label = QLabel("1. Burun–Omuz Düşüşü: —")
-        self.m2_label = QLabel("2. Omuz Genişliği Oranı: —")
-        self.m3_label = QLabel("3. Omuz Eğim Açısı: —")
-        for w in (self.score_label, self.status_label, self.m1_label, self.m2_label, self.m3_label):
-            m_l.addWidget(w)
+        side.addWidget(self.status_label)
+        top.addLayout(side, 1)
+        m_l.addLayout(top)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.m1_label, self.m2_label, self.m3_label = QLabel("—"), QLabel("—"), QLabel("—")
+        for row, (name, value) in enumerate(
+            (("Burun–omuz düşüşü", self.m1_label),
+             ("Omuz genişliği oranı", self.m2_label),
+             ("Omuz eğim açısı", self.m3_label))
+        ):
+            name_lbl = QLabel(name)
+            name_lbl.setObjectName("MetricName")
+            value.setObjectName("MetricValue")
+            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(name_lbl, row, 0)
+            grid.addWidget(value, row, 1)
+        side.addLayout(grid)
+        side.addStretch()
         right_col.addWidget(metric_card)
 
         # Anket Tabanlı Uyarı Ayarları Kartı (FR-04)
-        settings_card = QFrame()
-        settings_card.setObjectName("Card")
-        s_l = QVBoxLayout(settings_card)
-        s_l.addWidget(QLabel("<b>Uyarı Tercihleri (Anket Bulguları)</b>"))
+        settings_card, s_l = _card("Uyarı Tercihleri")
 
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("Uyarı Şekli:"))
@@ -277,54 +321,71 @@ class MainWindow(QMainWindow):
         right_col.addWidget(settings_card)
 
         # Hızlı Egzersiz Öneri Kartı
-        ex_card = QFrame()
-        ex_card.setObjectName("Card")
-        ex_l = QVBoxLayout(ex_card)
-        ex_l.addWidget(QLabel("<b>Anlık Egzersiz Önerisi</b>"))
+        ex_card, ex_l = _card("Anlık Egzersiz Önerisi")
         self.quick_ex_label = QLabel("Dik oturuşunuzu koruyun. Sapma algılandığında ilgili bölge için esneme önerilir.")
+        self.quick_ex_label.setObjectName("Hint")
         self.quick_ex_label.setWordWrap(True)
-        self.quick_ex_label.setStyleSheet("color: #4A5568; font-size: 12px;")
         ex_l.addWidget(self.quick_ex_label)
         right_col.addWidget(ex_card)
         right_col.addStretch()
 
         live_layout.addLayout(right_col, 2)
-        tabs.addTab(live_tab, "Canlı Postür İzleme")
+        tabs.addTab(live_tab, "Canlı İzleme")
 
         # --- Sekme 2: Egzersiz Rehberi (FR-05) ---
         ex_tab = QWidget()
+        ex_tab.setObjectName("Page")
         ex_layout = QVBoxLayout(ex_tab)
-        ex_layout.setContentsMargins(18, 18, 18, 18)
-        ex_layout.addWidget(QLabel("<h3>Bölgesel Masa Başı Esneme Rehberi</h3>"))
+        ex_layout.setContentsMargins(28, 24, 28, 24)
+        ex_layout.setSpacing(16)
+        ex_layout.addLayout(_page_header(
+            "Masa Başı Esneme Rehberi",
+            "Bölgeye göre kısa egzersizler. Yaptığınız egzersizi seçip kaydedin; günlük rapora eklenir.",
+        ))
         self.ex_list = QListWidget()
+        self.ex_list.setWordWrap(True)
         for ex in EXERCISE_CATALOG:
-            self.ex_list.addItem(f"[{ex.region.upper()}] {ex.title} ({ex.duration_sec} sn) — {ex.description}")
-        ex_layout.addWidget(self.ex_list)
+            self.ex_list.addItem(
+                f"{ex.title}   ·   {ex.region.capitalize()}   ·   {ex.duration_sec} sn\n{ex.description}"
+            )
+        ex_layout.addWidget(self.ex_list, 1)
 
-        done_ex_btn = QPushButton("Seçili Egzersizi Tamamladım Olarak Kaydet")
+        done_row = QHBoxLayout()
+        done_row.addStretch()
+        done_ex_btn = QPushButton("Seçili Egzersizi Tamamladım")
         done_ex_btn.setObjectName("Primary")
+        done_ex_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         done_ex_btn.clicked.connect(self._mark_exercise_done)
-        ex_layout.addWidget(done_ex_btn)
+        done_row.addWidget(done_ex_btn)
+        ex_layout.addLayout(done_row)
         tabs.addTab(ex_tab, "Egzersiz Rehberi")
 
         # --- Sekme 3: Günlük Rapor ve KVKK (FR-06, FR-07) ---
         rep_tab = QWidget()
+        rep_tab.setObjectName("Page")
         rep_layout = QVBoxLayout(rep_tab)
-        rep_layout.setContentsMargins(18, 18, 18, 18)
-        rep_layout.addWidget(QLabel("<h3>Günlük Duruş Özeti ve KVKK Veri Yönetimi</h3>"))
+        rep_layout.setContentsMargins(28, 24, 28, 24)
+        rep_layout.setSpacing(16)
+        rep_layout.addLayout(_page_header(
+            "Günlük Duruş Özeti",
+            "Bugünkü izleme kayıtlarınızdan hazırlanır. Tüm veriler yalnızca bu bilgisayarda tutulur.",
+        ))
 
         self.report_label = QLabel()
-        self.report_label.setStyleSheet("font-size: 14px; background: white; padding: 16px; border-radius: 8px; border: 1px solid #DCE4EA;")
+        self.report_label.setObjectName("ReportCard")
         self.report_label.setWordWrap(True)
+        add_shadow(self.report_label)
         rep_layout.addWidget(self.report_label)
 
         btn_bar = QHBoxLayout()
         refresh_btn = QPushButton("Raporu Yenile")
-        refresh_btn.setObjectName("Primary")
+        refresh_btn.setObjectName("Secondary")
+        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_btn.clicked.connect(self._refresh_daily_report)
 
         wipe_btn = QPushButton("Tüm Yerel Verilerimi Kalıcı Olarak Sil (KVKK)")
-        wipe_btn.setObjectName("Danger")
+        wipe_btn.setObjectName("DangerGhost")
+        wipe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         wipe_btn.clicked.connect(self._wipe_all_data)
         btn_bar.addWidget(refresh_btn)
         btn_bar.addStretch()
@@ -506,13 +567,11 @@ class MainWindow(QMainWindow):
             )
 
     def _update_metrics_ui(self, ev) -> None:
-        color = "#0D7C70" if ev.score >= 75 else ("#E8920C" if ev.score >= 50 else "#C53030")
-        self.score_label.setText(f"Duruş Skoru: {ev.score} / 100")
-        self.score_label.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {color};")
+        self.score_ring.set_score(ev.score)
         self.status_label.setText(f"Durum: {VIOLATION_LABELS_TR[ev.primary_violation]}")
-        self.m1_label.setText(f"1. Burun–Omuz Düşüşü: %{ev.nose_shoulder_drop_ratio * 100:.1f}")
-        self.m2_label.setText(f"2. Omuz Genişliği Oranı: {ev.shoulder_width_ratio:.2f}x")
-        self.m3_label.setText(f"3. Omuz Eğim Açısı: {ev.shoulder_tilt_delta_deg:.1f}°")
+        self.m1_label.setText(f"%{ev.nose_shoulder_drop_ratio * 100:.1f}")
+        self.m2_label.setText(f"{ev.shoulder_width_ratio:.2f}x")
+        self.m3_label.setText(f"{ev.shoulder_tilt_delta_deg:.1f}°")
 
         if ev.primary_violation != ViolationType.NONE:
             ex = get_exercises_for_region(ev.recommended_region)[0]
@@ -545,7 +604,7 @@ class MainWindow(QMainWindow):
             for code, sec in violations
         ) or "&nbsp;&nbsp;• Yok — tebrikler!<br>"
         hourly = " &nbsp;·&nbsp; ".join(
-            f"{hour:02d}:00 <b style='color:{_score_color(avg)}'>{avg}</b>"
+            f"{hour:02d}:00 <b style='color:{score_color(avg)}'>{avg}</b>"
             for hour, avg in s["saatlik_ortalama"].items()
         )
 

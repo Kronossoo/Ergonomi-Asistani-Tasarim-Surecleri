@@ -49,6 +49,9 @@ for asset_name in ("esogu_logo.png", "esogu_logo.ico"):
     asset_file = ROOT / "assets" / asset_name
     if asset_file.exists():
         project_datas.append((str(asset_file), "assets"))
+# Arayüz temasındaki ok simgeleri (açılır liste ve sayı kutusu)
+for icon_file in sorted((ROOT / "assets" / "icons").glob("*.svg")):
+    project_datas.append((str(icon_file), "assets/icons"))
 
 datas = project_datas + mp_datas + cv2_datas
 binaries = mp_binaries + cv2_binaries
@@ -83,6 +86,8 @@ hiddenimports = [
     "src.ui",
     "src.ui.main_window",
     "src.ui.consent_dialog",
+    "src.ui.theme",
+    "src.ui.widgets",
 ] + mp_hidden
 
 excludes = [

@@ -1,0 +1,136 @@
+name: Test ve Linux/macOS Paketleme
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Hızlı geri bildirim: testler Ubuntu'da PyInstaller derlemesi beklemeden koşar
+  test-ubuntu:
+    name: Ubuntu — Birim Testleri
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu İndir (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Python 3.10 Kurulumu
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+
+      - name: Qt ve OpenCV Çalışma Zamanı Kütüphaneleri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libegl1 libdbus-1-3 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Bağımlılıkları Yükle
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install -r requirements.txt
+
+      - name: Birim Testlerini Çalıştır (pytest)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+
+      - name: Başsız Demo Duman Testi
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m src.main --demo --headless --duration 3 --db "$RUNNER_TEMP/smoke.db"
+          test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
+
+  build:
+    name: ${{ matrix.label }} Paketleme
+    needs: test-ubuntu
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Ubuntu Linux
+            artifact: ErgonomiAsistani-Linux-Portable-onedir
+          - os: macos-latest
+            label: macOS
+            artifact: ErgonomiAsistani-macOS-App
+    steps:
+      - name: Depoyu İndir (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Python 3.10 Kurulumu
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+
+      - name: Qt ve OpenCV Çalışma Zamanı Kütüphaneleri (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libegl1 libdbus-1-3 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Bağımlılıkları Yükle
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install -r requirements.txt
+
+      - name: Uygulama İkonunu Üret
+        run: python scripts/generate_icon.py
+
+      - name: PyInstaller ile Derle (onedir)
+        env:
+          ERGONOMI_BUILD_MODE: onedir
+        run: pyinstaller --noconfirm --clean ergonomi_asistani.spec
+
+      - name: Derlenen Uygulamayı Duman Testinden Geçir (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ./dist/ErgonomiAsistani/ErgonomiAsistani --demo --headless --duration 3 \
+            --db "$RUNNER_TEMP/smoke.db"
+          test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
+
+      - name: Derlenen Uygulamayı Duman Testinden Geçir (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./dist/ErgonomiAsistani/ErgonomiAsistani --demo --headless --duration 3 \
+            --db "$RUNNER_TEMP/smoke.db"
+          test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
+
+      - name: macOS .app Paketinin Kamera İznini Doğrula
+        if: runner.os == 'macOS'
+        run: |
+          plist="dist/ErgonomiAsistani.app/Contents/Info.plist"
+          test -f "$plist" || { echo ".app paketi uretilmedi!"; exit 1; }
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$plist"
+
+      - name: Artifact Yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/ErgonomiAsistani/
+            dist/ErgonomiAsistani.app/
+          if-no-files-found: warn
+          retention-days: 30

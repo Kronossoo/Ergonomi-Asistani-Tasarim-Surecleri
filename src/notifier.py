@@ -3,7 +3,9 @@ Platformdan bağımsız tamamen yerel görsel ve sesli bildirim katmanı (FR-04)
 
 - Linux: notify-send (libnotify) veya PyQt6 sistem tepsisi
 - Windows: PyQt6 sistem tepsisi / PowerShell balon bildirimi
+- macOS: PyQt6 sistem tepsisi / osascript bildirim merkezi
 - Sesli uyarı: işletim sistemi yerel bip / ses efekti (harici ağ bağlantısı YOK)
+  Windows winsound, macOS afplay, Linux paplay/aplay
 """
 
 from __future__ import annotations
@@ -53,6 +55,24 @@ class LocalNotifier:
                 return
             except Exception:
                 pass
+        if system == "darwin":
+            try:
+                # Metinler argüman olarak geçilir; tırnak kaçışı gerekmez (enjeksiyon riski yok)
+                subprocess.run(
+                    [
+                        "osascript",
+                        "-e", "on run argv",
+                        "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
+                        "-e", "end run",
+                        message,
+                        title,
+                    ],
+                    check=False,
+                    timeout=5,
+                )
+                return
+            except Exception:
+                pass
         if system == "windows":
             try:
                 ps_script = (
@@ -90,6 +110,21 @@ class LocalNotifier:
                 return
             except Exception:
                 pass
+        elif system == "darwin":
+            for sound_cmd in (
+                ["afplay", "/System/Library/Sounds/Ping.aiff"],
+                ["osascript", "-e", "beep"],
+            ):
+                if shutil.which(sound_cmd[0]):
+                    try:
+                        subprocess.Popen(
+                            sound_cmd,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        return
+                    except Exception:
+                        pass
         elif system == "linux":
             for sound_cmd in (
                 ["paplay", "/usr/share/sounds/freedesktop/stereo/message.oga"],

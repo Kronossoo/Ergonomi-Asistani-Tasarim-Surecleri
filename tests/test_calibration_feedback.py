@@ -1,5 +1,7 @@
 """Kalibrasyonda görünürlük geri bildirimi ve zaman aşımı testleri."""
 
+import time
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
@@ -107,8 +109,9 @@ def window(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     warnings = []
     monkeypatch.setattr(mw.QMessageBox, "warning", lambda *a: warnings.append(a))
-    clock = [1000.0]
-    monkeypatch.setattr(mw.time, "time", lambda: clock[0])
+    # Saat yalnızca arayüz modülünde sahtelenir; time.time() tüm program için değişmez
+    clock = [time.time()]
+    monkeypatch.setattr(mw, "time", SimpleNamespace(time=lambda: clock[0]))
 
     win = mw.MainWindow(AppConfig(db_path=tmp_path / "ui.db"), demo_mode=True)
     win.db.set_kvkk_consent(True)

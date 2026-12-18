@@ -36,6 +36,9 @@ VIOLATION_LABELS_TR: Dict[ViolationType, str] = {
 }
 
 
+MIN_VISIBILITY = 0.5  # MediaPipe görünürlük puanı bunun altındaysa nokta güvenilmez
+
+
 @dataclass(frozen=True)
 class Point2D:
     x: float  # [0, 1] normalize yatay koordinat
@@ -56,11 +59,34 @@ class PoseKeypoints:
 
     @property
     def is_reliable(self) -> bool:
-        return (
-            self.nose.visibility >= 0.5
-            and self.left_shoulder.visibility >= 0.5
-            and self.right_shoulder.visibility >= 0.5
+        return not self.unclear_parts
+
+    @property
+    def unclear_parts(self) -> List[str]:
+        """Net görünmeyen ölçüm noktalarının Türkçe adları (boşsa kare güvenilirdir)."""
+        parts = (
+            ("yüzünüz", self.nose),
+            ("sol omzunuz", self.left_shoulder),
+            ("sağ omzunuz", self.right_shoulder),
         )
+        return [name for name, pt in parts if pt.visibility < MIN_VISIBILITY]
+
+
+def visibility_problem(kp: Optional[PoseKeypoints]) -> Optional[str]:
+    """Karede ölçüm yapılamıyorsa kullanıcıya ne yapması gerektiğini söyleyen mesaj."""
+    if kp is None:
+        return (
+            "Kişi algılanamadı. Kameranın karşısına oturun; yüzünüz ve iki omzunuz "
+            "görüntüde olsun."
+        )
+    parts = kp.unclear_parts
+    if not parts:
+        return None
+    names = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " ve " + parts[-1]
+    return (
+        f"{names[0].upper()}{names[1:]} net görünmüyor. Kameraya ortalanın, omuzlarınızın "
+        "kadrajda olduğundan ve ortamın aydınlık olduğundan emin olun."
+    )
 
 
 @dataclass(frozen=True)
@@ -126,9 +152,12 @@ def extract_raw_metrics(kp: PoseKeypoints) -> RawPostureMetrics:
 class CalibrationCollector:
     """Kullanıcı dik otururken N kareden medyan tabanlı gürbüz kalibrasyon profili üretir."""
 
-    def __init__(self, target_frames: int = 30) -> None:
+    def __init__(self, target_frames: int = 30, timeout_seconds: float = 15.0) -> None:
         self.target_frames = max(1, target_frames)
+        self.timeout_seconds = timeout_seconds
         self._samples: List[RawPostureMetrics] = []
+        self._started_at: Optional[float] = None
+        self.last_problem: Optional[str] = None
 
     @property
     def progress(self) -> float:
@@ -140,6 +169,30 @@ class CalibrationCollector:
 
     def reset(self) -> None:
         self._samples.clear()
+        self._started_at = None
+        self.last_problem = None
+
+    def start(self, timestamp: float) -> None:
+        """Yeni kalibrasyonu başlatır; süre sayacı kamera kare vermese de buradan işler."""
+        self.reset()
+        self._started_at = timestamp
+
+    def add_frame(self, kp: Optional[PoseKeypoints], timestamp: float) -> Optional[CalibrationProfile]:
+        """Kameradan gelen her kareyi işler; ölçülemeyen karenin sebebini last_problem'e yazar."""
+        if self._started_at is None:
+            self._started_at = timestamp
+        self.last_problem = visibility_problem(kp)
+        if self.last_problem is not None:
+            return None
+        return self.add_sample(kp)
+
+    def timed_out(self, timestamp: float) -> bool:
+        """Kalibrasyon süresi içinde yeterli net kare toplanamadıysa True."""
+        return (
+            self._started_at is not None
+            and not self.is_complete
+            and timestamp - self._started_at >= self.timeout_seconds
+        )
 
     def add_sample(self, kp: PoseKeypoints) -> Optional[CalibrationProfile]:
         if not kp.is_reliable:

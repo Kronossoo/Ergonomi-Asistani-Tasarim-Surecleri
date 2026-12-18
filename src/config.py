@@ -70,6 +70,8 @@ class AppConfig:
 
     # Kalibrasyon kare sayısı
     calibration_frames: int = 30
+    # Bu süre içinde yeterli net kare toplanamazsa kalibrasyon durur ve sebebi gösterilir
+    calibration_timeout_seconds: float = 15.0
 
     # Tablo 4: 3 duruş göstergesi sapma eşikleri
     nose_shoulder_drop_threshold: float = 0.15       # %15+ dikey düşüş -> kamburlaşma / öne eğilme

@@ -11,12 +11,30 @@ Gizlilik ilkesi (NFR-02):
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.exercises import EXERCISE_CATALOG
 from src.posture_metrics import CalibrationProfile, PostureEvaluation
+
+GOOD_SCORE = 75  # Arayüzde yeşil gösterilen skor; bu ve üstü "düzgün duruş" sayılır
+
+
+def _local_day_bounds(day: date) -> Tuple[datetime, datetime]:
+    """Bilgisayarın yerel saatine göre günün başlangıç ve bitişi (saat dilimli)."""
+    start = datetime.combine(day, datetime.min.time()).astimezone()
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone()
+    return start, end
+
+
+def _utc_date_range(start: datetime, end: datetime) -> Tuple[str, str]:
+    """Yerel gün aralığını kapsayan UTC tarih aralığı (tarih sütunu UTC tutuluyor)."""
+    return (
+        start.astimezone(timezone.utc).strftime("%Y-%m-%d"),
+        end.astimezone(timezone.utc).strftime("%Y-%m-%d"),
+    )
 
 
 class LocalDatabase:
@@ -162,48 +180,85 @@ class LocalDatabase:
         )
         self._conn.commit()
 
-    def get_daily_summary(self, date_str: Optional[str] = None) -> Dict[str, Any]:
-        target_date = date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        agg = self._conn.execute(
-            """
-            SELECT
-                COUNT(*) AS kayit_sayisi,
-                AVG(durus_skoru) AS ort_skor,
-                MIN(durus_skoru) AS min_skor,
-                SUM(uyari_gonderildi) AS toplam_uyari,
-                SUM(CASE WHEN ihlal_turu != 'none' THEN 1 ELSE 0 END) AS ihlal_sayisi
-            FROM durus_loglari
-            WHERE tarih = ?
-            """,
-            (target_date,),
-        ).fetchone()
+    def get_daily_summary(
+        self, date_str: Optional[str] = None, sample_seconds: float = 60.0
+    ) -> Dict[str, Any]:
+        """
+        Yerel saate göre bir günün özeti. date_str "YYYY-AA-GG" biçimindedir.
 
-        top_row = self._conn.execute(
-            """
-            SELECT ihlal_turu, COUNT(*) AS adet
-            FROM durus_loglari
-            WHERE tarih = ? AND ihlal_turu != 'none'
-            GROUP BY ihlal_turu
-            ORDER BY adet DESC
-            LIMIT 1
-            """,
-            (target_date,),
-        ).fetchone()
+        Kayıtlar yaklaşık sample_seconds aralıkla alınır. Her kayıt bir sonrakine kadar
+        geçen süreyi temsil eder; iki kayıt arası 2 aralıktan uzunsa izleme durdurulmuş
+        sayılır ve o kayıt yalnızca bir aralık kadar süre alır.
+        """
+        day = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
+        start, end = _local_day_bounds(day)
+        utc_from, utc_to = _utc_date_range(start, end)
 
-        ex_row = self._conn.execute(
-            "SELECT COUNT(*) AS adet FROM egzersiz_gecmisi WHERE tamamlanma_tarihi LIKE ?",
-            (f"{target_date}%",),
-        ).fetchone()
+        rows = self._conn.execute(
+            """
+            SELECT zaman_damgasi, durus_skoru, ihlal_turu, uyari_gonderildi
+            FROM durus_loglari WHERE tarih BETWEEN ? AND ?
+            """,
+            (utc_from, utc_to),
+        ).fetchall()
+        points = sorted(
+            (
+                (ts, r)
+                for r in rows
+                if start <= (ts := datetime.fromisoformat(r["zaman_damgasi"])) < end
+            ),
+            key=lambda p: p[0],  # Aynı zamanlı kayıtlarda satırlar karşılaştırılamaz
+        )
+
+        max_gap = 2 * sample_seconds
+        monitored = good = streak = best_streak = 0.0
+        violation_seconds: Dict[str, float] = defaultdict(float)
+        hourly: Dict[int, List[int]] = defaultdict(list)
+        for i, (ts, r) in enumerate(points):
+            gap = (points[i + 1][0] - ts).total_seconds() if i + 1 < len(points) else sample_seconds
+            continuous = gap <= max_gap
+            duration = gap if continuous else sample_seconds
+
+            monitored += duration
+            hourly[ts.astimezone().hour].append(r["durus_skoru"])
+            if r["ihlal_turu"] != "none":
+                violation_seconds[r["ihlal_turu"]] += duration
+            if r["durus_skoru"] >= GOOD_SCORE:
+                good += duration
+                streak += duration
+                best_streak = max(best_streak, streak)
+            else:
+                streak = 0.0
+            if not continuous:
+                streak = 0.0
+
+        scores = [r["durus_skoru"] for _, r in points]
+        exercises = self._conn.execute(
+            "SELECT tamamlanma_tarihi FROM egzersiz_gecmisi WHERE substr(tamamlanma_tarihi, 1, 10) BETWEEN ? AND ?",
+            (utc_from, utc_to),
+        ).fetchall()
+        exercise_count = sum(
+            1 for e in exercises if start <= datetime.fromisoformat(e["tamamlanma_tarihi"]) < end
+        )
+        top_violation = max(violation_seconds, key=violation_seconds.get, default="none")
 
         return {
-            "tarih": target_date,
-            "kayit_sayisi": int(agg["kayit_sayisi"] or 0),
-            "ortalama_skor": round(float(agg["ort_skor"] or 0.0), 1),
-            "min_skor": int(agg["min_skor"] or 0),
-            "toplam_uyari": int(agg["toplam_uyari"] or 0),
-            "ihlal_sayisi": int(agg["ihlal_sayisi"] or 0),
-            "en_sik_ihlal": str(top_row["ihlal_turu"]) if top_row else "none",
-            "tamamlanan_egzersiz": int(ex_row["adet"] or 0),
+            "tarih": day.strftime("%Y-%m-%d"),
+            "tarih_tr": day.strftime("%d.%m.%Y"),
+            "kayit_sayisi": len(points),
+            "ortalama_skor": round(sum(scores) / len(scores), 1) if scores else 0.0,
+            "min_skor": min(scores, default=0),
+            "toplam_uyari": sum(r["uyari_gonderildi"] for _, r in points),
+            "ihlal_sayisi": sum(1 for _, r in points if r["ihlal_turu"] != "none"),
+            "en_sik_ihlal": top_violation,
+            "tamamlanan_egzersiz": exercise_count,
+            # 5. adım: süre ve dağılım bilgileri (saniye cinsinden)
+            "izleme_sn": round(monitored),
+            "duzgun_sn": round(good),
+            "duzgun_yuzde": round(100 * good / monitored) if monitored else 0,
+            "en_uzun_seri_sn": round(best_streak),
+            "ihlal_sureleri_sn": {k: round(v) for k, v in violation_seconds.items()},
+            "saatlik_ortalama": {h: round(sum(v) / len(v)) for h, v in sorted(hourly.items())},
         }
 
     def get_recent_logs(self, limit: int = 30) -> List[Dict[str, Any]]:

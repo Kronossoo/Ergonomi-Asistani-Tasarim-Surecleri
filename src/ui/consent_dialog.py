@@ -25,7 +25,7 @@ class KvkkConsentDialog(QDialog):
         layout.setContentsMargins(24, 22, 24, 22)
 
         title = QLabel("Kamera Kullanımı ve Kişisel Veri Gizliliği (6698 Sayılı KVKK)")
-        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #14213D;")
+        title.setStyleSheet("font-size: 17px; font-weight: 700; color: #0F172A;")
         layout.addWidget(title)
 
         body = QLabel(
@@ -41,13 +41,13 @@ class KvkkConsentDialog(QDialog):
             "</ul>"
         )
         body.setWordWrap(True)
-        body.setStyleSheet("font-size: 13px; color: #4A5568; line-height: 1.45;")
+        body.setStyleSheet("font-size: 13px; color: #475569;")
         layout.addWidget(body)
 
         self.checkbox = QCheckBox(
             "Bilgilendirmeyi okudum; kameranın yalnızca cihazımda yerel olarak işlenmesine açık rıza veriyorum."
         )
-        self.checkbox.setStyleSheet("font-size: 13px; font-weight: bold; color: #0D7C70;")
+        self.checkbox.setStyleSheet("font-size: 13px; font-weight: 600; color: #0F766E;")
         layout.addWidget(self.checkbox)
 
         btn_row = QHBoxLayout()
@@ -58,11 +58,8 @@ class KvkkConsentDialog(QDialog):
 
         self.accept_btn = QPushButton("Onayla ve Devam Et")
         self.accept_btn.setEnabled(False)
-        self.accept_btn.setStyleSheet(
-            "QPushButton { background-color: #0D7C70; color: white; font-weight: bold; "
-            "padding: 8px 18px; border-radius: 6px; }"
-            "QPushButton:disabled { background-color: #A0AEC0; }"
-        )
+        # Görünüm ana pencerenin temasından gelir (QPushButton#Primary)
+        self.accept_btn.setObjectName("Primary")
         self.accept_btn.clicked.connect(self.accept)
 
         self.checkbox.toggled.connect(self.accept_btn.setEnabled)

@@ -97,6 +97,28 @@ def _page_header(title: str, subtitle: str) -> QVBoxLayout:
     return box
 
 
+# Uyarı tercihlerinin arayüzdeki sırası ile yapılandırma değerleri tek yerden eşlenir;
+# açılır liste ile AppConfig arasında elle tutulan indeks eşlemesi kalmaz.
+ALERT_MODE_OPTIONS: Tuple[Tuple[str, str], ...] = (
+    ("İkisi de (Ekran + Ses)", "both"),
+    ("Yalnızca Ekran Bildirimi", "visual"),
+    ("Yalnızca Sesli", "audio"),
+)
+
+STATIC_INTERVAL_OPTIONS: Tuple[Tuple[str, int], ...] = (
+    ("10 dakika", 10),
+    ("20 dakika (Önerilen)", 20),
+    ("30 dakika", 30),
+    ("60 dakika", 60),
+)
+
+
+def _select_by_data(combo: QComboBox, value: object, fallback_index: int) -> None:
+    """Yapılandırmadaki değeri açılır listede seçer; listede yoksa varsayılana döner."""
+    index = combo.findData(value)
+    combo.setCurrentIndex(index if index >= 0 else fallback_index)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, config: AppConfig, demo_mode: bool = False) -> None:
         super().__init__()
@@ -296,7 +318,10 @@ class MainWindow(QMainWindow):
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("Uyarı Şekli:"))
         self.alert_mode_cb = QComboBox()
-        self.alert_mode_cb.addItems(["İkisi de (Ekran + Ses)", "Yalnızca Ekran Bildirimi", "Yalnızca Sesli"])
+        for label, mode in ALERT_MODE_OPTIONS:
+            self.alert_mode_cb.addItem(label, mode)
+        # --alert-mode ile gelen tercih arayüzde de seçili görünsün
+        _select_by_data(self.alert_mode_cb, self.config.alert_mode, fallback_index=0)
         self.alert_mode_cb.currentIndexChanged.connect(self._on_alert_mode_changed)
         row1.addWidget(self.alert_mode_cb)
         s_l.addLayout(row1)
@@ -304,8 +329,10 @@ class MainWindow(QMainWindow):
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("Sabit Duruş Uyarısı:"))
         self.interval_cb = QComboBox()
-        self.interval_cb.addItems(["10 dakika", "20 dakika (Önerilen)", "30 dakika", "60 dakika"])
-        self.interval_cb.setCurrentIndex(1)
+        for label, minutes in STATIC_INTERVAL_OPTIONS:
+            self.interval_cb.addItem(label, minutes)
+        # --interval ile gelen tercih arayüzde de seçili görünsün
+        _select_by_data(self.interval_cb, self.config.static_posture_minutes, fallback_index=1)
         self.interval_cb.currentIndexChanged.connect(self._on_interval_changed)
         row2.addWidget(self.interval_cb)
         s_l.addLayout(row2)
@@ -318,6 +345,9 @@ class MainWindow(QMainWindow):
         self.grace_spin.valueChanged.connect(self._on_grace_changed)
         row3.addWidget(self.grace_spin)
         s_l.addLayout(row3)
+        # Açılır listede karşılığı olmayan (ya da sayaç sınırları dışında kalan) bir
+        # değerle açıldıysa yapılandırmayı seçili seçeneklere göre düzelt.
+        self._apply_alert_preferences()
         right_col.addWidget(settings_card)
 
         # Hızlı Egzersiz Öneri Kartı
@@ -494,13 +524,13 @@ class MainWindow(QMainWindow):
     def _on_hide_preview_toggled(self, checked: bool) -> None:
         self.config.hide_camera_preview = checked
 
-    def _on_alert_mode_changed(self, idx: int) -> None:
-        mode = ["both", "visual", "audio"][idx]
+    def _on_alert_mode_changed(self, _idx: int = 0) -> None:
+        mode = str(self.alert_mode_cb.currentData())
         self.config.alert_mode = mode
         self.notifier.set_mode(mode)
 
-    def _on_interval_changed(self, idx: int) -> None:
-        mins = [10, 20, 30, 60][idx]
+    def _on_interval_changed(self, _idx: int = 0) -> None:
+        mins = int(self.interval_cb.currentData())
         self.config.static_posture_minutes = mins
         if self.analyzer:
             self.analyzer.static_posture_minutes = mins
@@ -509,6 +539,12 @@ class MainWindow(QMainWindow):
         self.config.bad_posture_grace_seconds = float(val)
         if self.analyzer:
             self.analyzer.bad_posture_grace_seconds = float(val)
+
+    def _apply_alert_preferences(self) -> None:
+        """Arayüzde seçili uyarı tercihlerini yapılandırmaya ve analiz motoruna yazar."""
+        self._on_alert_mode_changed()
+        self._on_interval_changed()
+        self._on_grace_changed(self.grace_spin.value())
 
     def _process_frame(self) -> None:
         try:

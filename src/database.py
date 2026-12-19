@@ -95,6 +95,13 @@ class LocalDatabase:
                 deger TEXT NOT NULL,
                 guncelleme_tarihi TEXT NOT NULL
             );
+
+            -- Günlük ve haftalık rapor sorguları tarih sütunu üzerinden tarar;
+            -- 8 saatlik bir oturum ~480 kayıt bıraktığı için indeks gerekir.
+            CREATE INDEX IF NOT EXISTS idx_durus_loglari_tarih
+                ON durus_loglari(tarih);
+            CREATE INDEX IF NOT EXISTS idx_egzersiz_gecmisi_tarih
+                ON egzersiz_gecmisi(tamamlanma_tarihi);
             """
         )
         # D3 egzersiz kataloğunu başlangıçta doldur
@@ -265,6 +272,59 @@ class LocalDatabase:
             "en_uzun_seri_sn": round(best_streak),
             "ihlal_sureleri_sn": {k: round(v) for k, v in violation_seconds.items()},
             "saatlik_ortalama": {h: round(sum(v) / len(v)) for h, v in sorted(hourly.items())},
+        }
+
+    def get_weekly_summary(
+        self,
+        end_date: Optional[str] = None,
+        days: int = 7,
+        sample_seconds: float = 60.0,
+    ) -> Dict[str, Any]:
+        """
+        Son `days` günün (varsayılan 7) günlük özetlerini ve haftalık toplamlarını verir.
+
+        "gunler" listesi eskiden yeniye sıralıdır ve kayıt bulunmayan günleri de
+        içerir; böylece rapordaki eğilim grafiği boş günleri atlamaz.
+        """
+        end_day = datetime.strptime(end_date, "%Y-%m-%d").date() if end_date else date.today()
+        span = max(1, days)
+        daily = [
+            self.get_daily_summary(
+                (end_day - timedelta(days=offset)).strftime("%Y-%m-%d"), sample_seconds
+            )
+            for offset in range(span - 1, -1, -1)
+        ]
+
+        monitored = sum(d["izleme_sn"] for d in daily)
+        good = sum(d["duzgun_sn"] for d in daily)
+        active = [d for d in daily if d["kayit_sayisi"]]
+        # Ortalama skor gün sayısına değil kayıt sayısına göre ağırlıklandırılır;
+        # 10 dakikalık bir gün, 8 saatlik günle aynı ağırlığı almamalı.
+        total_records = sum(d["kayit_sayisi"] for d in active)
+        weighted = sum(d["ortalama_skor"] * d["kayit_sayisi"] for d in active)
+
+        violation_seconds: Dict[str, float] = defaultdict(float)
+        for d in daily:
+            for code, seconds in d["ihlal_sureleri_sn"].items():
+                violation_seconds[code] += seconds
+
+        return {
+            "baslangic": daily[0]["tarih"],
+            "bitis": daily[-1]["tarih"],
+            "baslangic_tr": daily[0]["tarih_tr"],
+            "bitis_tr": daily[-1]["tarih_tr"],
+            "gunler": daily,
+            "izlenen_gun": len(active),
+            "izleme_sn": monitored,
+            "duzgun_sn": good,
+            "duzgun_yuzde": round(100 * good / monitored) if monitored else 0,
+            "ortalama_skor": round(weighted / total_records, 1) if total_records else 0.0,
+            "en_iyi_gun": max(active, key=lambda d: d["ortalama_skor"])["tarih"] if active else None,
+            "en_kotu_gun": min(active, key=lambda d: d["ortalama_skor"])["tarih"] if active else None,
+            "en_uzun_seri_sn": max((d["en_uzun_seri_sn"] for d in daily), default=0),
+            "ihlal_sureleri_sn": {k: round(v) for k, v in violation_seconds.items()},
+            "toplam_uyari": sum(d["toplam_uyari"] for d in daily),
+            "tamamlanan_egzersiz": sum(d["tamamlanan_egzersiz"] for d in daily),
         }
 
     def get_recent_logs(self, limit: int = 30) -> List[Dict[str, Any]]:

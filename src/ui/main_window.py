@@ -232,13 +232,15 @@ class MainWindow(QMainWindow):
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(self)
-        ico_path = resource_path("assets/esogu_logo.ico")
-        png_path = resource_path("assets/esogu_logo.png")
-        if ico_path.exists():
-            icon = QIcon(str(ico_path))
-        elif png_path.exists():
-            icon = QIcon(str(png_path))
-        else:
+        # Uygulamanın kendi logosu önce denenir; üniversite amblemi yedek olarak kalır
+        icon = QIcon()
+        for name in ("assets/logo.ico", "assets/logo.png",
+                     "assets/esogu_logo.ico", "assets/esogu_logo.png"):
+            path = resource_path(name)
+            if path.exists():
+                icon = QIcon(str(path))
+                break
+        if icon.isNull():
             icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
         self.tray.setIcon(icon)
         self.setWindowIcon(icon)
@@ -277,9 +279,23 @@ class MainWindow(QMainWindow):
         side_l.setContentsMargins(16, 20, 16, 18)
         side_l.setSpacing(6)
 
-        brand = QLabel("◆  Postür\nAsistanı")
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        logo_path = resource_path("assets/logo.png")
+        if logo_path.exists():
+            logo_label = QLabel()
+            logo_label.setPixmap(
+                QPixmap(str(logo_path)).scaled(
+                    32, 32,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            brand_row.addWidget(logo_label)
+        brand = QLabel("Postür\nAsistanı")
         brand.setObjectName("Brand")
-        side_l.addWidget(brand)
+        brand_row.addWidget(brand, 1)
+        side_l.addLayout(brand_row)
         side_l.addSpacing(16)
 
         self._nav_box = QVBoxLayout()

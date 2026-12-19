@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from src.ui.theme import BORDER, MUTED, TEXT, score_color
 
@@ -59,4 +59,113 @@ class ScoreRing(QWidget):
         p.setFont(caption)
         p.setPen(QColor(MUTED))
         p.drawText(QRectF(0, 30, self._diameter, self._diameter), Qt.AlignmentFlag.AlignCenter, "/ 100")
+        p.end()
+
+
+class WeeklyTrendChart(QWidget):
+    """
+    Son günlerin ortalama duruş skorunu renk kodlu sütun grafiği olarak çizer.
+
+    Her gün (etiket, skor) çiftiyle verilir; skoru None olan gün "kayıt yok"
+    demektir ve soluk bir iz olarak gösterilir, grafikten düşmez.
+    """
+
+    # Skor renklerinin eşiklerine karşılık gelen kılavuz çizgileri
+    GUIDE_SCORES: Tuple[int, ...] = (50, 75)
+
+    def __init__(self, parent: Optional[QWidget] = None, height: int = 170) -> None:
+        super().__init__(parent)
+        self._days: List[Tuple[str, Optional[float]]] = []
+        self.setMinimumHeight(height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    @property
+    def days(self) -> List[Tuple[str, Optional[float]]]:
+        return list(self._days)
+
+    def set_days(self, days: Sequence[Tuple[str, Optional[float]]]) -> None:
+        """Gün listesini (eskiden yeniye) alır; skorlar 0–100 aralığına kırpılır."""
+        self._days = [
+            (str(label), None if score is None else max(0.0, min(100.0, float(score))))
+            for label, score in days
+        ]
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        pad_left, pad_right, pad_top, pad_bottom = 34, 8, 14, 26
+        plot = QRectF(
+            pad_left,
+            pad_top,
+            max(1.0, self.width() - pad_left - pad_right),
+            max(1.0, self.height() - pad_top - pad_bottom),
+        )
+
+        label_font = QFont("Segoe UI", 8)
+        p.setFont(label_font)
+
+        # Kılavuz çizgileri ve sol eksen etiketleri
+        guide_pen = QPen(QColor(BORDER), 1, Qt.PenStyle.DashLine)
+        for score in self.GUIDE_SCORES:
+            y = plot.bottom() - plot.height() * score / 100.0
+            p.setPen(guide_pen)
+            p.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
+            p.setPen(QColor(MUTED))
+            p.drawText(
+                QRectF(0, y - 8, pad_left - 6, 16),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                str(score),
+            )
+
+        if not self._days:
+            p.end()
+            return
+
+        slot = plot.width() / len(self._days)
+        bar_width = min(30.0, slot * 0.55)
+
+        for index, (label, score) in enumerate(self._days):
+            center = plot.left() + slot * (index + 0.5)
+            left = center - bar_width / 2
+
+            if score is None:
+                # Kaydı olmayan gün: zemine oturan soluk bir iz
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(BORDER))
+                p.drawRoundedRect(QRectF(left, plot.bottom() - 3, bar_width, 3), 1.5, 1.5)
+            else:
+                height = max(3.0, plot.height() * score / 100.0)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(score_color(score)))
+                p.drawRoundedRect(
+                    QRectF(left, plot.bottom() - height, bar_width, height), 4.0, 4.0
+                )
+                # Sütunun üstüne skor
+                value_font = QFont("Segoe UI", 8)
+                value_font.setWeight(QFont.Weight.DemiBold)
+                p.setFont(value_font)
+                p.setPen(QColor(TEXT))
+                p.drawText(
+                    QRectF(center - slot / 2, plot.bottom() - height - 17, slot, 15),
+                    Qt.AlignmentFlag.AlignCenter,
+                    str(int(round(score))),
+                )
+                p.setFont(label_font)
+
+            # Gün etiketi
+            p.setPen(QColor(MUTED))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawText(
+                QRectF(center - slot / 2, plot.bottom() + 6, slot, 16),
+                Qt.AlignmentFlag.AlignCenter,
+                label,
+            )
+
+        # Taban çizgisi
+        p.setPen(QPen(QColor(BORDER), 1))
+        p.drawLine(
+            int(plot.left()), int(plot.bottom()), int(plot.right()), int(plot.bottom())
+        )
         p.end()

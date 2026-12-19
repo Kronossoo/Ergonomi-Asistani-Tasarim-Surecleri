@@ -57,8 +57,8 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
-from src.ui.theme import MUTED, add_shadow, app_stylesheet, score_color
-from src.ui.widgets import ScoreRing
+from src.ui.theme import add_shadow, app_stylesheet, score_color
+from src.ui.widgets import ScoreRing, WeeklyTrendChart
 
 
 def _format_duration(seconds: float) -> str:
@@ -438,12 +438,14 @@ class MainWindow(QMainWindow):
         add_shadow(self.report_label)
         rep_layout.addWidget(self.report_label)
 
+        weekly_card, weekly_l = _card("Haftalık Eğilim")
+        self.trend_chart = WeeklyTrendChart()
+        weekly_l.addWidget(self.trend_chart)
         self.weekly_label = QLabel()
-        self.weekly_label.setObjectName("ReportCard")
         self.weekly_label.setWordWrap(True)
         self.weekly_label.setTextFormat(Qt.TextFormat.RichText)
-        add_shadow(self.weekly_label)
-        rep_layout.addWidget(self.weekly_label)
+        weekly_l.addWidget(self.weekly_label)
+        rep_layout.addWidget(weekly_card)
 
         btn_bar = QHBoxLayout()
         refresh_btn = QPushButton("Raporu Yenile")
@@ -750,40 +752,30 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_weekly_report(self) -> None:
-        """Son 7 günün skor eğilimini metin tabanlı çubuklarla gösterir."""
+        """Son 7 günün skor eğilimini sütun grafiği ve özet satırlarıyla gösterir."""
         w = self.db.get_weekly_summary(sample_seconds=self.config.log_interval_seconds)
-        header = f"<b>Son 7 Gün</b> &nbsp;·&nbsp; {w['baslangic_tr']} – {w['bitis_tr']}<br><br>"
 
+        # Grafik, kaydı olmayan günleri de alır; boş günler soluk iz olarak çizilir
+        self.trend_chart.set_days(
+            [
+                (
+                    WEEKDAYS_TR[datetime.strptime(day["tarih"], "%Y-%m-%d").weekday()],
+                    day["ortalama_skor"] if day["kayit_sayisi"] else None,
+                )
+                for day in w["gunler"]
+            ]
+        )
+
+        header = f"<b>Son 7 Gün</b> &nbsp;·&nbsp; {w['baslangic_tr']} – {w['bitis_tr']}"
         if w["izlenen_gun"] == 0:
             self.weekly_label.setText(
-                header + "Bu aralıkta henüz kayıt yok. Birkaç gün izleme yaptıkça "
-                "haftalık eğiliminiz burada oluşur."
+                header + "<br><br>Bu aralıkta henüz kayıt yok. Birkaç gün izleme "
+                "yaptıkça haftalık eğiliminiz burada oluşur."
             )
             return
 
-        rows = []
-        for day in w["gunler"]:
-            weekday = WEEKDAYS_TR[datetime.strptime(day["tarih"], "%Y-%m-%d").weekday()]
-            if not day["kayit_sayisi"]:
-                rows.append(
-                    f"{weekday} {day['tarih_tr'][:5]} &nbsp; "
-                    f"<span style='color:{MUTED}'>kayıt yok</span>"
-                )
-                continue
-            score = day["ortalama_skor"]
-            filled = int(round(score / 5))  # 100 puan = 20 blok
-            bar = "█" * filled + "░" * (20 - filled)
-            rows.append(
-                f"{weekday} {day['tarih_tr'][:5]} &nbsp; "
-                f"<span style='color:{score_color(score)}'>{bar}</span> &nbsp; "
-                f"<b>{score}</b> &nbsp;<span style='color:{MUTED}'>"
-                f"({_format_duration(day['izleme_sn'])})</span>"
-            )
-
-        trend = "<br>".join(rows)
         self.weekly_label.setText(
             header
-            + f"<span style='font-family:\"Consolas\",\"DejaVu Sans Mono\",monospace'>{trend}</span>"
             + "<br><br>"
             + f"<b>Haftalık Ortalama:</b> {w['ortalama_skor']} / 100 &nbsp;&nbsp; "
             + f"<b>İzlenen Gün:</b> {w['izlenen_gun']} / 7<br>"

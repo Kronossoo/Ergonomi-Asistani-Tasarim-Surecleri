@@ -125,8 +125,13 @@ def test_report_tab_shows_weekly_trend(tmp_path: Path, monkeypatch):
         assert "Son 7 Gün" in text
         assert "Haftalık Ortalama:</b> 88.0 / 100" in text
         assert "İzlenen Gün:</b> 1 / 7" in text
-        assert "█" in text  # Eğilim çubuğu çizilmiş olmalı
-        assert "kayıt yok" in text  # Diğer altı gün boş görünmeli
+
+        # Eğilim grafiği yedi günü de almalı; yalnızca bugünün skoru dolu olmalı
+        days = win.trend_chart.days
+        assert len(days) == 7
+        assert days[-1][1] == 88.0
+        assert [score for _, score in days[:-1]] == [None] * 6
+        assert not win.trend_chart.grab().isNull()
     finally:
         win.tray.hide()
         win.close()

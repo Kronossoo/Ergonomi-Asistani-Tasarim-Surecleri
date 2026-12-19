@@ -46,6 +46,7 @@
 │   ├── main.py                                               # GUI ve başsız/demo giriş noktası (LC_NUMERIC='C')
 │   └── ui/
 │       ├── consent_dialog.py                                 # 6698 KVKK açık rıza diyaloğu
+│       ├── exercise_panel.py                                # Geri sayımlı egzersiz kartları ve video bağlantıları
 │       └── main_window.py                                    # PyQt6 arayüzü + sistem tepsisi
 └── tests/                                                    # pytest birim testleri
 ```
@@ -169,3 +170,30 @@ Bu komut tüm istatistikleri, 5 anket grafiğini, özet raporu ve `Yapay Zekâ D
 ```bash
 pytest -v
 ```
+
+Testlerin tamamı çevrimdışı çalışır. Tek istisna, egzersiz videolarının hâlâ
+yayında olduğunu sınayan testtir; ağ gerektirdiği için varsayılan olarak atlanır:
+
+```bash
+ERGONOMI_AG_TESTI=1 pytest tests/test_exercise_videos.py -v
+```
+
+Video bağlantıları zamanla kaldırılabilir; bu testi ara ara çalıştırıp ölü
+bağlantıları `src/exercises.py` içinden güncellemek yeterlidir.
+
+## 5. Egzersiz Videoları ve Gizlilik
+
+Her egzersiz kartında, hareketin nasıl yapıldığını gösteren herkese açık bir
+YouTube videosuna giden **▸ Video** düğmesi vardır. Video **uygulamanın içinde
+oynatılmaz**; düğme bağlantıyı kullanıcının kendi tarayıcısında açar.
+
+Bu bilinçli bir tercihtir:
+
+- Gömülü bir oynatıcı (`QWebEngineView`) yaklaşık 150 MB bağımlılık getirir ve
+  üç platformda paketlemeyi zorlaştırır.
+- Daha önemlisi, gömülü oynatıcı Google'ın izleme betiklerini uygulamanın içine
+  taşır ve uygulamanın "çevrimdışı, %100 yerel" güvencesini geçersiz kılar.
+
+Uygulama kendiliğinden hiçbir ağ bağlantısı kurmaz. İnternete yalnızca kullanıcı
+**▸ Video** düğmesine bastığında, o da uygulamanın dışında, tarayıcıda çıkılır.
+Duruş verileri bu adımdan etkilenmez; hiçbir şey dışarı gönderilmez.

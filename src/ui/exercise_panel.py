@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -79,15 +80,37 @@ class ExerciseCard(QFrame):
         self.progress.setVisible(False)
         layout.addWidget(self.progress)
 
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         self.action_btn = QPushButton("Başlat")
         self.action_btn.setObjectName("Secondary")
         self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.action_btn.clicked.connect(self.toggle)
-        layout.addWidget(self.action_btn)
+        buttons.addWidget(self.action_btn, 1)
+
+        self.video_btn = QPushButton("▸ Video")
+        self.video_btn.setObjectName("Secondary")
+        self.video_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.video_btn.setToolTip(
+            "Anlatım videosunu tarayıcınızda YouTube'da açar.\n"
+            "Video uygulamanın içinde oynatılmaz; bu adımda uygulamadan çıkarsınız."
+        )
+        self.video_btn.clicked.connect(self.open_video)
+        buttons.addWidget(self.video_btn)
+        layout.addLayout(buttons)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
+
+    def open_video(self) -> bool:
+        """
+        Anlatım videosunu kullanıcının varsayılan tarayıcısında açar.
+
+        Uygulamanın içine gömülü bir oynatıcı konmaz: bu hem ağır bir bağımlılık
+        getirirdi hem de "çevrimdışı ve yerel" güvencesini bozardı.
+        """
+        return QDesktopServices.openUrl(QUrl(self.exercise.video_url))
 
     @property
     def is_running(self) -> bool:

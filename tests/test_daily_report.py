@@ -134,7 +134,7 @@ def test_report_tab_shows_details(tmp_path: Path, monkeypatch):
         for i in range(3):
             _add(win.db, now.hour, i, 90 - 30 * i, "slouching" if i else "none",
                  day=now.strftime("%Y-%m-%d"))
-        win.centralWidget().setCurrentIndex(2)  # Rapor sekmesine geçince kendiliğinden yenilenir
+        win._tabs.setCurrentIndex(2)  # Rapor sekmesine geçince kendiliğinden yenilenir
         text = win.report_label.text()
         assert "Düzgün Duruş:</b> 1 dk (%33)" in text
         assert "Kamburlaşma / Öne Eğilme: 2 dk" in text

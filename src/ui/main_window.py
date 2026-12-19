@@ -35,7 +35,8 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QStyle,
     QSystemTrayIcon,
-    QTabWidget,
+    QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -261,23 +262,41 @@ class MainWindow(QMainWindow):
             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Warning, 5000)
 
     def _build_ui(self) -> None:
-        tabs = QTabWidget()
-        tabs.setDocumentMode(True)
-        self.setCentralWidget(tabs)
+        # Üst sekme çubuğu yerine sol kenar çubuğu: kamera görünümüne dikey alan bırakır
+        container = QWidget()
+        container.setObjectName("Page")
+        root = QHBoxLayout(container)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.setCentralWidget(container)
 
-        # Sekme çubuğunun solunda uygulama adı, sağında gizlilik rozeti
-        brand = QLabel("◆  Postür Asistanı")
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(208)
+        side_l = QVBoxLayout(sidebar)
+        side_l.setContentsMargins(16, 20, 16, 18)
+        side_l.setSpacing(6)
+
+        brand = QLabel("◆  Postür\nAsistanı")
         brand.setObjectName("Brand")
-        tabs.setCornerWidget(brand, Qt.Corner.TopLeftCorner)
-        corner = QWidget()
-        corner.setObjectName("TabCorner")
-        corner_l = QHBoxLayout(corner)
-        corner_l.setContentsMargins(0, 6, 16, 0)
-        privacy_badge = QLabel("●  Çevrimdışı · %100 Yerel")
+        side_l.addWidget(brand)
+        side_l.addSpacing(16)
+
+        self._nav_box = QVBoxLayout()
+        self._nav_box.setSpacing(6)
+        self._nav_buttons: list = []
+        side_l.addLayout(self._nav_box)
+        side_l.addStretch()
+
+        privacy_badge = QLabel("●  Çevrimdışı\n%100 Yerel")
         privacy_badge.setObjectName("Badge")
         privacy_badge.setToolTip("Kamera görüntüsü yalnızca bu bilgisayarda işlenir, hiçbir yere gönderilmez ve kaydedilmez.")
-        corner_l.addWidget(privacy_badge)
-        tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        side_l.addWidget(privacy_badge)
+        root.addWidget(sidebar)
+
+        tabs = QStackedWidget()
+        self._tabs = tabs
+        root.addWidget(tabs, 1)
 
         # --- Sekme 1: Canlı İzleme ---
         live_tab = QWidget()
@@ -425,7 +444,7 @@ class MainWindow(QMainWindow):
         right_col.addStretch()
 
         live_layout.addLayout(right_col, 2)
-        tabs.addTab(live_tab, "Canlı İzleme")
+        self._add_page(live_tab, "Canlı İzleme")
 
         # --- Sekme 2: Egzersiz Rehberi (FR-05) ---
         ex_tab = QWidget()
@@ -441,7 +460,7 @@ class MainWindow(QMainWindow):
         self.exercise_panel = ExercisePanel()
         self.exercise_panel.exercise_completed.connect(self._on_exercise_completed)
         ex_layout.addWidget(self.exercise_panel, 1)
-        tabs.addTab(ex_tab, "Egzersiz Rehberi")
+        self._add_page(ex_tab, "Egzersiz Rehberi")
 
         # --- Sekme 3: Günlük Rapor ve KVKK (FR-06, FR-07) ---
         rep_tab = QWidget()
@@ -463,6 +482,10 @@ class MainWindow(QMainWindow):
             action_text="Kamerayı Başlat",
         )
         self.report_empty.action_btn.clicked.connect(self._start_from_empty_state)
+        # Boş alanı kaplasın ki içerik dikeyde ortalansın, yukarı yapışmasın
+        self.report_empty.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding
+        )
         rep_layout.addWidget(self.report_empty)
 
         self.report_label = QLabel()
@@ -496,9 +519,8 @@ class MainWindow(QMainWindow):
         btn_bar.addWidget(wipe_btn)
         rep_layout.addLayout(btn_bar)
         rep_layout.addStretch()
-        tabs.addTab(rep_tab, "Günlük Rapor && Gizlilik")  # "&&": Qt tek "&" işaretini kısayol sayar
+        self._add_page(rep_tab, "Günlük Rapor && Gizlilik")
         # Rapor sekmesine her geçişte güncel veriler gösterilir
-        self._tabs = tabs
         self._report_tab = rep_tab
         tabs.currentChanged.connect(self._on_tab_changed)
 
@@ -922,11 +944,30 @@ class MainWindow(QMainWindow):
         )
         return True
 
+    def _add_page(self, page: QWidget, label: str) -> None:
+        """Sayfayı yığına ekler ve kenar çubuğuna gezinme düğmesini yerleştirir."""
+        index = self._tabs.addWidget(page)
+        button = QPushButton(label)
+        button.setObjectName("NavItem")
+        button.setCheckable(True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(lambda _checked, i=index: self._tabs.setCurrentIndex(i))
+        self._nav_box.addWidget(button)
+        self._nav_buttons.append(button)
+        if index == 0:
+            button.setChecked(True)
+
+    def _sync_nav(self, index: int) -> None:
+        """Etkin sayfanın gezinme düğmesini işaretler."""
+        for position, button in enumerate(self._nav_buttons):
+            button.setChecked(position == index)
+
     def _on_tab_changed(self, index: int) -> None:
         # Pencere kapanırken Qt sekmeleri silerken de bu sinyali gönderir; o anda
         # veri tabanı kapalı olduğundan rapor yenilenmez.
         if self._closing:
             return
+        self._sync_nav(index)
         if self._tabs.widget(index) is self._report_tab:
             self._refresh_reports()
 

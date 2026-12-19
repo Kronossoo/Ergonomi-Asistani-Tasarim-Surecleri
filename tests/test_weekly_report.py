@@ -119,7 +119,7 @@ def test_report_tab_shows_weekly_trend(tmp_path: Path, monkeypatch):
         today = datetime.now()
         for minute in range(4):
             _add(win.db, today.strftime("%Y-%m-%d"), today.hour, minute, 88)
-        win.centralWidget().setCurrentIndex(2)
+        win._tabs.setCurrentIndex(2)
 
         text = win.weekly_label.text()
         assert "Son 7 Gün" in text

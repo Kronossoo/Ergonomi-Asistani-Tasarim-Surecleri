@@ -188,34 +188,6 @@ QToolTip {{
     background: {TOOLTIP_BG}; color: {TOOLTIP_TEXT}; border: none; padding: 6px 8px; border-radius: 6px;
 }}
 
-/* Sekmeler */
-QTabWidget::pane {{
-    border: none;
-    background: {BG};
-}}
-QTabBar {{
-    background: transparent;
-}}
-QTabBar::tab {{
-    background: transparent;
-    color: {MUTED};
-    padding: 12px 18px 10px 18px;
-    margin-right: 4px;
-    border: none;
-    border-bottom: 3px solid transparent;
-    font-size: 13px;
-    font-weight: 600;
-}}
-QTabBar::tab:selected {{
-    color: {PRIMARY_DARK};
-    border-bottom: 3px solid {PRIMARY};
-}}
-QTabBar::tab:hover:!selected {{
-    color: {TEXT};
-}}
-QWidget#TabCorner {{
-    background: transparent;
-}}
 QLabel#Brand {{
     font-size: 15px;
     font-weight: 700;
@@ -229,6 +201,29 @@ QLabel#Badge {{
     padding: 4px 12px;
     font-size: 12px;
     font-weight: 600;
+}}
+
+/* Sol kenar çubuğu ve gezinme */
+QWidget#Sidebar {{
+    background: {SURFACE};
+    border-right: 1px solid {BORDER};
+}}
+QPushButton#NavItem {{
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 14px;
+    text-align: left;
+    color: {MUTED};
+    font-weight: 600;
+}}
+QPushButton#NavItem:hover {{
+    background: {SURFACE_ALT};
+    color: {TEXT};
+}}
+QPushButton#NavItem:checked {{
+    background: {PRIMARY_SOFT};
+    color: {PRIMARY_DARK};
 }}
 
 /* Kartlar ve başlıklar */

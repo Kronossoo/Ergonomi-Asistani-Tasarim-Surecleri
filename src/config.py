@@ -89,5 +89,8 @@ class AppConfig:
     # Gizlilik: True ise canlı kamera arka planı gizlenir, yalnızca iskelet gösterilir
     hide_camera_preview: bool = False
 
+    # Görünüm: "sistem" (işletim sistemini izle), "acik" veya "koyu"
+    theme: str = "sistem"
+
     # SQLite özet log aralığı (saniye) — 60 sn = 8 saatte ~480 kayıt (A.2.4)
     log_interval_seconds: float = 60.0

@@ -57,7 +57,7 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
-from src.ui.theme import add_shadow, app_stylesheet, score_color
+from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
 from src.ui.widgets import ScoreRing, WeeklyTrendChart
 
 
@@ -106,6 +106,13 @@ ALERT_MODE_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("Yalnızca Sesli", "audio"),
 )
 
+# Görünüm tercihi: "sistem" işletim sisteminin açık/koyu ayarını izler
+THEME_OPTIONS: Tuple[Tuple[str, str], ...] = (
+    ("Sistemle aynı", "sistem"),
+    ("Açık", "acik"),
+    ("Koyu", "koyu"),
+)
+
 # Canlı görünümdeki titremeyi önleyen yumuşatma ayarları.
 # Kamera 30 FPS ile aktığı için ham değerler saniyede 30 kez yazılıyordu; skor
 # halkası sıçrıyor, sayısal etiketlerdeki rakamlar okunamıyordu.
@@ -129,6 +136,7 @@ PREFERENCE_FIELDS: Tuple[Tuple[str, str, Callable[[str], object]], ...] = (
     ("static_posture_minutes", "sabit_durus_dakika", int),
     ("bad_posture_grace_seconds", "tolerans_saniye", float),
     ("hide_camera_preview", "gizli_onizleme", lambda v: v in ("1", "True", "true")),
+    ("theme", "tema", str),
 )
 
 
@@ -155,7 +163,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Yapay Zekâ Destekli Postür Ergonomisi Asistanı")
         self.resize(1200, 780)
         self.setMinimumSize(1080, 700)
-        self.setStyleSheet(app_stylesheet())
+        self._apply_theme(self.config.theme)
 
         # Dedektör ve analiz bileşenleri
         self.detector = (
@@ -376,6 +384,16 @@ class MainWindow(QMainWindow):
         self.grace_spin.valueChanged.connect(self._on_grace_changed)
         row3.addWidget(self.grace_spin)
         s_l.addLayout(row3)
+
+        row4 = QHBoxLayout()
+        row4.addWidget(QLabel("Görünüm:"))
+        self.theme_cb = QComboBox()
+        for label, value in THEME_OPTIONS:
+            self.theme_cb.addItem(label, value)
+        _select_by_data(self.theme_cb, self.config.theme, fallback_index=0)
+        self.theme_cb.currentIndexChanged.connect(self._on_theme_changed)
+        row4.addWidget(self.theme_cb)
+        s_l.addLayout(row4)
         # Açılır listede karşılığı olmayan (ya da sayaç sınırları dışında kalan) bir
         # değerle açıldıysa yapılandırmayı seçili seçeneklere göre düzelt.
         self._apply_alert_preferences()
@@ -593,6 +611,36 @@ class MainWindow(QMainWindow):
         self._on_alert_mode_changed()
         self._on_interval_changed()
         self._on_grace_changed(self.grace_spin.value())
+
+    def _on_theme_changed(self, _idx: int = 0) -> None:
+        self.config.theme = str(self.theme_cb.currentData())
+        self._save_preference("theme")
+        self._apply_theme(self.config.theme)
+
+    def _apply_theme(self, choice: str) -> None:
+        """Seçilen temayı etkinleştirir ve açık pencereleri yeniden boyar."""
+        set_palette(DARK if self._resolve_theme(choice) == "koyu" else LIGHT)
+        self.setStyleSheet(app_stylesheet())
+        # QPainter ile çizilen bileşenler stil sayfasından etkilenmez; elle yenilenir
+        for widget in (getattr(self, "score_ring", None), getattr(self, "trend_chart", None)):
+            if widget is not None:
+                widget.update()
+
+    @staticmethod
+    def _resolve_theme(choice: str) -> str:
+        """"sistem" seçiliyse işletim sisteminin açık/koyu ayarını okur."""
+        if choice in ("acik", "koyu"):
+            return choice
+        try:
+            from PyQt6.QtCore import Qt as _Qt
+            from PyQt6.QtGui import QGuiApplication
+
+            hints = QGuiApplication.styleHints()
+            if hints.colorScheme() == _Qt.ColorScheme.Dark:
+                return "koyu"
+        except Exception:
+            pass  # Qt 6.5 öncesi veya başsız ortam: açık tema
+        return "acik"
 
     def _load_saved_preferences(self, cli_overrides: Iterable[str]) -> None:
         """Veri tabanındaki tercihleri yapılandırmaya uygular (KVKK silmesinden sonra boştur)."""

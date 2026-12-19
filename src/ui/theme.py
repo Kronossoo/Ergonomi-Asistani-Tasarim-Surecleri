@@ -265,6 +265,10 @@ QLabel#Hint {{
     color: {MUTED_STRONG};
     font-size: 12px;
 }}
+QLabel#EmptyGlyph {{
+    color: {BORDER_STRONG};
+    font-size: 44px;
+}}
 QLabel#Video {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {VIDEO_FROM}, stop:1 {VIDEO_TO});
     color: {MUTED};

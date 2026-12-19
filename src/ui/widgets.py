@@ -6,7 +6,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QSizePolicy, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from src.ui.theme import active_palette, score_color
 
@@ -171,3 +171,54 @@ class WeeklyTrendChart(QWidget):
             int(plot.left()), int(plot.bottom()), int(plot.right()), int(plot.bottom())
         )
         p.end()
+
+
+class EmptyState(QWidget):
+    """
+    Veri yokken gösterilen yönlendirici blok: simge, başlık, açıklama ve eylem.
+
+    Düz bir paragraf yerine kullanıcıya ne yapacağını söyleyen bir düğme sunar.
+    """
+
+    def __init__(
+        self,
+        glyph: str,
+        title: str,
+        body: str,
+        action_text: Optional[str] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 36, 24, 36)
+        layout.setSpacing(10)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        glyph_label = QLabel(glyph)
+        glyph_label.setObjectName("EmptyGlyph")
+        glyph_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(glyph_label)
+
+        title_label = QLabel(title)
+        title_label.setObjectName("Status")
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title_label)
+
+        body_label = QLabel(body)
+        body_label.setObjectName("Hint")
+        body_label.setWordWrap(True)
+        body_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(body_label)
+
+        self.action_btn: Optional[QPushButton] = None
+        if action_text:
+            self.action_btn = QPushButton(action_text)
+            self.action_btn.setObjectName("Primary")
+            self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            row = QHBoxLayout()
+            row.addStretch()
+            row.addWidget(self.action_btn)
+            row.addStretch()
+            layout.addLayout(row)

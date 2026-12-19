@@ -27,7 +27,6 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QListWidget,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -43,7 +42,7 @@ from PyQt6.QtWidgets import (
 
 from src.config import AppConfig, resource_path
 from src.database import LocalDatabase
-from src.exercises import EXERCISE_CATALOG, get_exercises_for_region
+from src.exercises import get_exercises_for_region
 from src.notifier import LocalNotifier
 from src.pose_detector import (
     MediaPipePoseDetector,
@@ -58,6 +57,7 @@ from src.posture_metrics import (
 )
 from src.ui.consent_dialog import KvkkConsentDialog
 from src.ui.detector_worker import DetectorWorker
+from src.ui.exercise_panel import ExercisePanel
 from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
 from src.ui.widgets import ScoreRing, WeeklyTrendChart
 
@@ -435,24 +435,12 @@ class MainWindow(QMainWindow):
         ex_layout.setSpacing(16)
         ex_layout.addLayout(_page_header(
             "Masa Başı Esneme Rehberi",
-            "Bölgeye göre kısa egzersizler. Yaptığınız egzersizi seçip kaydedin; günlük rapora eklenir.",
+            "Bölgeye göre kısa egzersizler. Başlat'a basın; süre dolunca egzersiz "
+            "günlük rapora kendiliğinden işlenir.",
         ))
-        self.ex_list = QListWidget()
-        self.ex_list.setWordWrap(True)
-        for ex in EXERCISE_CATALOG:
-            self.ex_list.addItem(
-                f"{ex.title}   ·   {ex.region.capitalize()}   ·   {ex.duration_sec} sn\n{ex.description}"
-            )
-        ex_layout.addWidget(self.ex_list, 1)
-
-        done_row = QHBoxLayout()
-        done_row.addStretch()
-        done_ex_btn = QPushButton("Seçili Egzersizi Tamamladım")
-        done_ex_btn.setObjectName("Primary")
-        done_ex_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        done_ex_btn.clicked.connect(self._mark_exercise_done)
-        done_row.addWidget(done_ex_btn)
-        ex_layout.addLayout(done_row)
+        self.exercise_panel = ExercisePanel()
+        self.exercise_panel.exercise_completed.connect(self._on_exercise_completed)
+        ex_layout.addWidget(self.exercise_panel, 1)
         tabs.addTab(ex_tab, "Egzersiz Rehberi")
 
         # --- Sekme 3: Günlük Rapor ve KVKK (FR-06, FR-07) ---
@@ -821,15 +809,17 @@ class MainWindow(QMainWindow):
             ex = get_exercises_for_region(ev.recommended_region)[0]
             self.quick_ex_label.setText(f"<b>{ex.title}</b> ({ex.duration_sec} sn): {ex.description}")
 
-    def _mark_exercise_done(self) -> None:
-        idx = self.ex_list.currentRow()
-        if idx < 0:
-            QMessageBox.information(self, "Seçim Gerekli", "Lütfen listeden bir egzersiz seçin.")
-            return
-        ex = EXERCISE_CATALOG[idx]
-        self.db.log_exercise_completed(ex.code)
+    def _on_exercise_completed(self, code: str) -> None:
+        """Geri sayım bittiğinde kart bu sinyali yayar; kayıt günlüğe işlenir."""
+        self.db.log_exercise_completed(code)
         self._refresh_reports()
-        QMessageBox.information(self, "Kaydedildi", f"'{ex.title}' yerel günlüğe kaydedildi.")
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.showMessage(
+                "Egzersiz Tamamlandı",
+                "Kayıt günlük raporunuza eklendi.",
+                QSystemTrayIcon.MessageIcon.Information,
+                3000,
+            )
 
     def _refresh_reports(self) -> None:
         """Rapor sekmesindeki günlük ve haftalık özetleri birlikte yeniler."""

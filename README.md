@@ -21,9 +21,12 @@
 │   ├── build-windows-exe.yml                                 # GitHub Actions otomatik Windows .exe derleyici
 │   └── build-linux-macos.yml                                 # Ubuntu testleri + Linux/macOS paketleme
 ├── assets/
-│   ├── esogu_logo.png
+│   ├── logo.png                                              # Uygulama logosu (omurga + sütun grafiği işareti)
+│   ├── logo.ico                                              # Logonun çoklu çözünürlüklü Windows ikonu
+│   ├── esogu_logo.png                                        # ESOGÜ kurum amblemi (rapor/sunum, yedek ikon)
 │   └── esogu_logo.ico                                        # Çoklu çözünürlüklü Windows .exe ikonu
 ├── scripts/
+│   ├── generate_logo.py                                      # Uygulama logosunu PNG + .ico olarak üretir
 │   ├── generate_icon.py                                      # PNG -> .ico ikon üretici
 │   ├── build_windows.bat                                     # Tek tıkla Windows .exe derleme betiği
 │   └── build_unix.sh                                         # Ubuntu/Linux ve macOS derleme betiği
@@ -181,7 +184,27 @@ ERGONOMI_AG_TESTI=1 pytest tests/test_exercise_videos.py -v
 Video bağlantıları zamanla kaldırılabilir; bu testi ara ara çalıştırıp ölü
 bağlantıları `src/exercises.py` içinden güncellemek yeterlidir.
 
-## 5. Egzersiz Videoları ve Gizlilik
+## 5. Uygulama Logosu
+
+Logo elle çizilmiş bir dosya değil, betikten üretilir:
+
+```bash
+python scripts/generate_logo.py     # assets/logo.png + assets/logo.ico
+```
+
+İşaret, beş omurun yatayda kayarak omurganın doğal **S eğrisini** çizmesinden
+oluşur (boyunda öne, sırtta arkaya, belde tekrar öne). Ergonomide hedef "dümdüz
+sırt" değil nötr S eğrisi olduğu için mesaj bilinçlidir. Aynı biçim rapor
+sekmesindeki haftalık sütun grafiğinin motifidir: tek işaret, iki anlam.
+
+Renkler `src/ui/theme.py` paletinden gelir; oran veya renk değiştirmek için
+betikteki sabitleri düzenleyip komutu yeniden çalıştırmak yeterlidir.
+
+ESOGÜ amblemi (`assets/esogu_logo.png`) ayrı durur, bu logo onun yerine geçmez:
+kurum amblemi rapor ve sunum içindir ve uygulama ikonu bulunamazsa yedek olarak
+kullanılır.
+
+## 6. Egzersiz Videoları ve Gizlilik
 
 Her egzersiz kartında, hareketin nasıl yapıldığını gösteren herkese açık bir
 YouTube videosuna giden **▸ Video** düğmesi vardır. Video **uygulamanın içinde

@@ -49,9 +49,9 @@ mp_hidden = collect_submodules(
 cv2_datas = collect_data_files("cv2", include_py_files=False)
 cv2_binaries = collect_dynamic_libs("cv2")
 
-# 3. Uygulama görsel varlıkları (ESOGÜ logosu ve .ico ikonu)
+# 3. Uygulama görsel varlıkları (uygulama logosu, ESOGÜ amblemi ve .ico ikonları)
 project_datas = []
-for asset_name in ("esogu_logo.png", "esogu_logo.ico"):
+for asset_name in ("logo.png", "logo.ico", "esogu_logo.png", "esogu_logo.ico"):
     asset_file = ROOT / "assets" / asset_name
     if asset_file.exists():
         project_datas.append((str(asset_file), "assets"))
@@ -111,13 +111,14 @@ IS_MACOS = sys.platform == "darwin"
 
 def _platform_icon() -> str | None:
     """Her işletim sistemi kendi ikon biçimini ister: Windows .ico, macOS .icns, Linux .png."""
+    # Uygulamanın kendi logosu önceliklidir; ESOGÜ amblemi yedekte kalır
     if IS_WINDOWS:
-        candidates = ("esogu_logo.ico",)
+        candidates = ("logo.ico", "esogu_logo.ico")
     elif IS_MACOS:
         # .icns yoksa PyInstaller .png dosyasını Pillow ile dönüştürür
-        candidates = ("esogu_logo.icns", "esogu_logo.png")
+        candidates = ("logo.icns", "logo.png", "esogu_logo.icns", "esogu_logo.png")
     else:
-        candidates = ("esogu_logo.png",)
+        candidates = ("logo.png", "esogu_logo.png")
     for name in candidates:
         path = ROOT / "assets" / name
         if path.exists():

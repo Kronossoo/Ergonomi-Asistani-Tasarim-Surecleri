@@ -106,6 +106,12 @@ ALERT_MODE_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("Yalnızca Sesli", "audio"),
 )
 
+# Canlı görünümdeki titremeyi önleyen yumuşatma ayarları.
+# Kamera 30 FPS ile aktığı için ham değerler saniyede 30 kez yazılıyordu; skor
+# halkası sıçrıyor, sayısal etiketlerdeki rakamlar okunamıyordu.
+SCORE_SMOOTHING = 0.18          # Halkanın anlık skora yaklaşma oranı (0–1)
+METRIC_REFRESH_SECONDS = 0.25   # Sayısal etiketlerin en sık yenilenme aralığı
+
 # Haftalık eğilim satırlarındaki gün etiketleri (datetime.weekday() sırasıyla)
 WEEKDAYS_TR: Tuple[str, ...] = ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
 
@@ -164,6 +170,11 @@ class MainWindow(QMainWindow):
         self.is_monitoring = False
         self._last_log_time = 0.0
         self._closing = False
+        # Canlı görünüm yumuşatma durumu
+        self._display_score: Optional[float] = None
+        self._last_metric_update = 0.0
+        self._shown_violation: Optional[ViolationType] = None
+        self._shown_region: Optional[str] = None
 
         saved_profile = self.db.get_latest_calibration()
         self.analyzer: Optional[PostureAnalyzer] = (
@@ -499,7 +510,11 @@ class MainWindow(QMainWindow):
         self.toggle_btn.style().polish(self.toggle_btn)
         self.video_label.setPixmap(QPixmap())
         self.video_label.setText("Kamera kapatıldı ve donanım serbest bırakıldı.")
-        self.status_label.setText("Durum: Durduruldu")
+        # İzleme bitince halka son skoru donmuş gibi tutmasın
+        self._display_score = None
+        self._shown_region = None
+        self.score_ring.set_score(None)
+        self._set_status("Durum: Durduruldu")
 
     def start_calibration(self) -> None:
         if not self.is_monitoring:
@@ -510,7 +525,7 @@ class MainWindow(QMainWindow):
         self.is_calibrating = True
         self.calib_bar.setValue(0)
         self.calib_bar.setFormat("Lütfen dik oturun... (%p%)")
-        self.status_label.setText("Durum: Kalibrasyon yapılıyor")
+        self._set_status("Durum: Kalibrasyon yapılıyor")
 
     def _calibration_frame(self, kp, now: float) -> None:
         profile = self.calibrator.add_frame(kp, now)
@@ -520,12 +535,12 @@ class MainWindow(QMainWindow):
             self.db.save_calibration(profile)
             self.analyzer = self._build_analyzer(profile)
             self.calib_bar.setFormat("Kalibrasyon Tamamlandı")
-            self.status_label.setText("Durum: Kalibrasyon tamamlandı")
+            self._set_status("Durum: Kalibrasyon tamamlandı")
             return
         if self.calibrator.last_problem:
-            self.status_label.setText(f"Durum: {self.calibrator.last_problem}")
+            self._set_status(f"Durum: {self.calibrator.last_problem}")
         else:
-            self.status_label.setText("Durum: Kalibrasyon yapılıyor")
+            self._set_status("Durum: Kalibrasyon yapılıyor")
         if self.calibrator.timed_out(now):
             self._fail_calibration(self.calibrator.last_problem)
 
@@ -538,7 +553,7 @@ class MainWindow(QMainWindow):
         else:
             self.calib_bar.setValue(0)
             self.calib_bar.setFormat("Kalibrasyon Bekleniyor (%p%)")
-        self.status_label.setText("Durum: Kalibrasyon tamamlanamadı")
+        self._set_status("Durum: Kalibrasyon tamamlanamadı")
         seconds = int(self.calibrator.timeout_seconds)
         QMessageBox.warning(
             self,
@@ -653,14 +668,36 @@ class MainWindow(QMainWindow):
                 f"Duruş değerlendirmesi sırasında beklenmedik bir hata oluştu:\n\n{exc}",
             )
 
-    def _update_metrics_ui(self, ev) -> None:
-        self.score_ring.set_score(ev.score)
-        self.status_label.setText(f"Durum: {VIOLATION_LABELS_TR[ev.primary_violation]}")
-        self.m1_label.setText(f"%{ev.nose_shoulder_drop_ratio * 100:.1f}")
-        self.m2_label.setText(f"{ev.shoulder_width_ratio:.2f}x")
-        self.m3_label.setText(f"{ev.shoulder_tilt_delta_deg:.1f}°")
+    def _set_status(self, text: str) -> None:
+        """Durum yazısını değiştirir; canlı görünümün önbelleğini de sıfırlar."""
+        self._shown_violation = None
+        self.status_label.setText(text)
 
-        if ev.primary_violation != ViolationType.NONE:
+    def _update_metrics_ui(self, ev) -> None:
+        # Halka her karede ilerler ama hedefe yaklaşarak; ani sıçrama yerine akıcı hareket
+        if self._display_score is None:
+            self._display_score = float(ev.score)
+        else:
+            self._display_score += SCORE_SMOOTHING * (ev.score - self._display_score)
+        self.score_ring.set_score(int(round(self._display_score)))
+
+        # Durum yazısı yalnızca ihlal türü değiştiğinde yeniden çizilir
+        if ev.primary_violation != self._shown_violation:
+            self._shown_violation = ev.primary_violation
+            self.status_label.setText(f"Durum: {VIOLATION_LABELS_TR[ev.primary_violation]}")
+
+        # Sayısal etiketler saniyede ~4 kez yenilenir
+        if (ev.timestamp - self._last_metric_update) >= METRIC_REFRESH_SECONDS:
+            self._last_metric_update = ev.timestamp
+            self.m1_label.setText(f"%{ev.nose_shoulder_drop_ratio * 100:.1f}")
+            self.m2_label.setText(f"{ev.shoulder_width_ratio:.2f}x")
+            self.m3_label.setText(f"{ev.shoulder_tilt_delta_deg:.1f}°")
+
+        # Egzersiz önerisi yalnızca önerilen bölge değişince güncellenir
+        if ev.primary_violation == ViolationType.NONE:
+            self._shown_region = None
+        elif ev.recommended_region != self._shown_region:
+            self._shown_region = ev.recommended_region
             ex = get_exercises_for_region(ev.recommended_region)[0]
             self.quick_ex_label.setText(f"<b>{ex.title}</b> ({ex.duration_sec} sn): {ex.description}")
 

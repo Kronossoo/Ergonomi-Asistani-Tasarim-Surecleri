@@ -27,6 +27,25 @@ if __package__ in (None, "") and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+def _configure_cpu_thread_env(default_threads: str = "2") -> None:
+    """
+    NumPy (OpenBLAS/MKL), OpenMP, OpenCV ve MediaPipe TFLite XNNPACK arasında
+    Windows/Linux üzerinde çekirdek çakışmasını (thread oversubscription) önlemek için
+    ağır kütüphaneler import edilmeden önce güvenli varsayılan thread sınırı tanımlar.
+    Kullanıcı dışarıdan ortam değişkeni verdiyse üzerine yazmaz.
+    """
+    for var in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    ):
+        os.environ.setdefault(var, default_threads)
+
+
+_configure_cpu_thread_env("2")
+
+
 def _ensure_stdio_streams() -> None:
     """
     PyInstaller --windowed (console=False) ile derlenen Windows .exe dosyalarında
@@ -52,7 +71,11 @@ ensure_c_numeric_locale()
 from src.database import LocalDatabase  # noqa: E402
 from src.exercises import get_exercises_for_region  # noqa: E402
 from src.notifier import LocalNotifier  # noqa: E402
-from src.pose_detector import MediaPipePoseDetector, SyntheticDemoDetector  # noqa: E402
+from src.pose_detector import (  # noqa: E402
+    MediaPipePoseDetector,
+    SyntheticDemoDetector,
+    configure_opencv_threads,
+)
 from src.posture_metrics import (  # noqa: E402
     CalibrationCollector,
     PostureAnalyzer,
@@ -62,14 +85,25 @@ from src.posture_metrics import (  # noqa: E402
 
 def run_headless(config: AppConfig, demo_mode: bool, duration_sec: float) -> None:
     ensure_c_numeric_locale()
+    configure_opencv_threads(config.opencv_num_threads)
     db = LocalDatabase(config.db_path)
     db.set_kvkk_consent(True)
     notifier = LocalNotifier(alert_mode=config.alert_mode)
 
     detector = (
-        SyntheticDemoDetector()
+        SyntheticDemoDetector(config.frame_width, config.frame_height)
         if demo_mode
-        else MediaPipePoseDetector(config.camera_index, config.frame_width, config.frame_height)
+        else MediaPipePoseDetector(
+            camera_index=config.camera_index,
+            width=config.frame_width,
+            height=config.frame_height,
+            target_fps=config.target_fps,
+            inference_width=config.inference_width,
+            opencv_threads=config.opencv_num_threads,
+            motion_detection_enabled=config.motion_detection_enabled,
+            motion_diff_threshold=config.motion_diff_threshold,
+            heartbeat_interval_seconds=config.heartbeat_interval_seconds,
+        )
     )
     detector.start()
 
@@ -177,6 +211,7 @@ def run_gui(config: AppConfig, demo_mode: bool, cli_overrides: Iterable[str] = (
 
 def main() -> None:
     ensure_c_numeric_locale()
+    configure_opencv_threads(2)
     parser = argparse.ArgumentParser(description="Yapay Zekâ Destekli Postür Ergonomisi Asistanı")
     parser.add_argument("--demo", action="store_true", help="Kamera yerine yerleşik sentetik duruş simülatörüyle çalıştır")
     parser.add_argument("--headless", action="store_true", help="GUI olmadan terminal modunda çalıştır")

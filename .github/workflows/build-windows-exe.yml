@@ -59,6 +59,9 @@ jobs:
 
       - name: Birim Testlerini Çalıştır (pytest)
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: ${{ runner.temp }}/mpl
         run: |
           python -m pytest -v
 
@@ -70,6 +73,16 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean ergonomi_asistani.spec
           "@echo off`r`nstart `"`" `"%~dp0ErgonomiAsistani.exe`" --demo`r`n" | Set-Content -Path "dist/ErgonomiAsistani/Demo_Modunda_Calistir.bat" -Encoding ASCII
+
+      - name: Paketlenen Model ve Font Dosyalarını Doğrula (onedir)
+        if: ${{ (github.event.inputs.build_mode || 'both') == 'onedir' || (github.event.inputs.build_mode || 'both') == 'both' }}
+        shell: pwsh
+        run: |
+          $tflite = Get-ChildItem -Path "dist/ErgonomiAsistani" -Recurse -Filter "*.tflite"
+          if (-not $tflite) { throw "MediaPipe .tflite model dosyalari pakete dahil edilmemis!" }
+          $dejavu = Get-ChildItem -Path "dist/ErgonomiAsistani" -Recurse -Filter "DejaVuSans*.ttf"
+          if (-not $dejavu) { throw "DejaVuSans font dosyalari (HUD metin katmani) pakete dahil edilmemis!" }
+          Write-Host "Paket dogrulandi: $($tflite.Count) .tflite model, $($dejavu.Count) DejaVuSans font bulundu."
 
       - name: Derlenen .exe Dosyasını Duman Testinden Geçir (Smoke Test)
         if: ${{ (github.event.inputs.build_mode || 'both') == 'onedir' || (github.event.inputs.build_mode || 'both') == 'both' }}

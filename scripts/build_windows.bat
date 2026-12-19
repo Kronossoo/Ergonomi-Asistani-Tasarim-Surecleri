@@ -81,8 +81,11 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo [5/6] Birim testleri calistiriliyor (pytest)...
+set "QT_QPA_PLATFORM=offscreen"
 "%VENV_PY%" -m pytest -v
-if %ERRORLEVEL% NEQ 0 (
+set "PYTEST_RC=%ERRORLEVEL%"
+set "QT_QPA_PLATFORM="
+if %PYTEST_RC% NEQ 0 (
     echo [HATA] Birim testleri basarisiz oldu! Paketleme durduruldu.
     pause
     exit /b 1

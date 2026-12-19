@@ -25,7 +25,10 @@ class ScoreRing(QWidget):
         return self._score
 
     def set_score(self, score: Optional[int]) -> None:
-        self._score = None if score is None else max(0, min(100, int(score)))
+        clamped = None if score is None else max(0, min(100, int(score)))
+        if clamped == self._score:
+            return
+        self._score = clamped
         self.update()
 
     def paintEvent(self, _event) -> None:

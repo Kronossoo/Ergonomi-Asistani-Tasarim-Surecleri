@@ -7,9 +7,11 @@ __pycache__/
 venv/
 env/
 
-# PyInstaller derleme çıktıları
+# PyInstaller derleme çıktıları ve indirilen yerel dağıtım paketleri
 build/
 dist/
+Ergonomi-Asistani-*
+ErgonomiAsistani-*
 
 # Yerel geçici SQLite dosyaları
 *.db

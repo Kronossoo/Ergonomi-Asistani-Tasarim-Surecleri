@@ -17,10 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  # Hızlı geri bildirim: testler Ubuntu'da PyInstaller derlemesi beklemeden koşar
+  # Hızlı geri bildirim: testler Ubuntu 22.04 (GLIBC 2.35) üzerinde koşar
   test-ubuntu:
-    name: Ubuntu — Birim Testleri
-    runs-on: ubuntu-latest
+    name: Ubuntu 22.04 — Birim Testleri
+    runs-on: ubuntu-22.04
     steps:
       - name: Depoyu İndir (Checkout)
         uses: actions/checkout@v4
@@ -64,8 +64,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            label: Ubuntu Linux
+          - os: ubuntu-22.04
+            label: Ubuntu 22.04 Linux (GLIBC 2.35)
             artifact: ErgonomiAsistani-Linux-Portable-onedir
           - os: macos-latest
             label: macOS

@@ -1,14 +1,22 @@
 """
 OpenCV görüntü yakalama ve MediaPipe BlazePose (CPU) 33 vücut noktası kestirimi.
 
+CPU Optimizasyonları:
+- Varsayılan 640x480 yakalama ve CAP_PROP_BUFFERSIZE=1 ile tampon gecikmesi önlenir.
+- MediaPipe çıkarımı öncesi görüntü hafif boyuta (varsayılan 320px genişlik) küçültülür
+  ve rgb.flags.writeable=False ile gereksiz kopya engellenir.
+- OpenCV thread sayısı sınırlandırılarak (cv2.setNumThreads) çekirdek çakışması önlenir.
+- 64x48 gri kare farkı ile hareketsiz anlarda MediaPipe atlanır; ancak yavaş kamburlaşmayı
+  kaçırmamak için zorunlu kalp atışı (heartbeat) aralığında mutlaka çıkarım yapılır.
 - Tüm kareler yalnızca RAM üzerinde işlenir, asla diske yazılmaz (NFR-02).
 - release() çağrıldığında kamera donanımı işletim sistemine anında iade edilir (FR-06).
-- Kamerasız geliştirme/sunum testleri için SyntheticDemoDetector dahildir.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
+import os
 import sys
 import time
 from typing import Optional, Tuple
@@ -25,20 +33,119 @@ from src.posture_metrics import (
     ViolationType,
     keypoints_from_mediapipe,
 )
-from src.text_overlay import draw_text
+from src.text_overlay import draw_text, render_hud_strip
+
+PRIVACY_CANVAS_WIDTH = 640
+PRIVACY_CANVAS_HEIGHT = 360
+
+
+def configure_opencv_threads(max_threads: int = 2) -> None:
+    """OpenCV iş parçacığı sayısını sınırlayarak MediaPipe/Qt ile çekirdek çakışmasını önler."""
+    try:
+        cv2.setNumThreads(max(1, int(max_threads)))
+    except Exception:
+        pass
+
+
+def compute_motion_diff(small_bgr: np.ndarray, prev_thumb: Optional[np.ndarray]) -> Tuple[float, np.ndarray]:
+    """
+    Küçültülmüş BGR kareden 64x48 gri özet çıkarır ve referans kareye göre
+    ortalama mutlak piksel farkını (0..255) hesaplar.
+    """
+    thumb_bgr = (
+        cv2.resize(small_bgr, (64, 48), interpolation=cv2.INTER_AREA)
+        if (small_bgr.shape[1] != 64 or small_bgr.shape[0] != 48)
+        else small_bgr
+    )
+    thumb_gray = cv2.cvtColor(thumb_bgr, cv2.COLOR_BGR2GRAY)
+    if prev_thumb is None or prev_thumb.shape != thumb_gray.shape:
+        return 255.0, thumb_gray
+    diff = float(np.mean(cv2.absdiff(thumb_gray, prev_thumb)))
+    return diff, thumb_gray
+
+
+def downscale_for_inference(frame: np.ndarray, inference_width: int) -> np.ndarray:
+    """En-boy oranını koruyarak kareyi MediaPipe çıkarımı için hedef genişliğe küçültür."""
+    if inference_width <= 0:
+        return frame
+    h, w = frame.shape[:2]
+    if w <= inference_width:
+        return frame
+    target_h = max(1, int(round(h * (inference_width / float(w)))))
+    return cv2.resize(frame, (inference_width, target_h), interpolation=cv2.INTER_AREA)
 
 
 class MediaPipePoseDetector:
-    """OpenCV + MediaPipe BlazePose gerçek zamanlı poz kestiricisi."""
+    """OpenCV + MediaPipe BlazePose gerçek zamanlı, düşük CPU maliyetli poz kestiricisi."""
 
-    def __init__(self, camera_index: int = 0, width: int = 1280, height: int = 720) -> None:
+    def __init__(
+        self,
+        camera_index: int = 0,
+        width: int = 640,
+        height: int = 480,
+        target_fps: int = 15,
+        inference_width: int = 320,
+        opencv_threads: int = 2,
+        motion_detection_enabled: bool = True,
+        motion_diff_threshold: float = 2.5,
+        heartbeat_interval_seconds: float = 1.75,
+    ) -> None:
         self.camera_index = camera_index
         self.width = width
         self.height = height
+        self.target_fps = max(1, int(target_fps))
+        self.inference_width = inference_width
+        self.opencv_threads = opencv_threads
+        self.motion_detection_enabled = motion_detection_enabled
+        self.motion_diff_threshold = motion_diff_threshold
+        self.heartbeat_interval_seconds = heartbeat_interval_seconds
+
         self._cap: Optional[cv2.VideoCapture] = None
         self._pose = None
         self._mp_pose = None
 
+        # Hareket geçidi ve önbellek durumu
+        self._last_keypoints: Optional[PoseKeypoints] = None
+        self._last_inferred_thumb: Optional[np.ndarray] = None
+        self._last_inference_time: float = 0.0
+        self.last_motion_diff: float = 0.0
+        self.inference_count: int = 0
+        self.motion_skipped_count: int = 0
+        self.last_inference_ms: float = 0.0
+
+    def _open_camera(self, platform_override: Optional[str] = None) -> Optional[cv2.VideoCapture]:
+        """
+        Windows'ta varsayılan MSMF sürücüsünün 3–10 sn donma sorununu önlemek için
+        önce hızlı DirectShow (CAP_DSHOW) arka ucunu dener; açılamazsa varsayılan
+        arka uca (donanım dönüşümü kapalı MSMF) hızla geri döner.
+        """
+        plat = platform_override or sys.platform
+        if plat.startswith("win"):
+            os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+            cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+            if cap is not None and cap.isOpened():
+                return cap
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+            return cv2.VideoCapture(self.camera_index)
+
+        return cv2.VideoCapture(self.camera_index)
+
+    def _apply_capture_properties(self, cap: cv2.VideoCapture) -> None:
+        """Sürücü seviyesinde tampon birikmesini ve gereksiz 30 FPS akışını sınırlar."""
+        for prop, val in (
+            (cv2.CAP_PROP_BUFFERSIZE, 1),
+            (cv2.CAP_PROP_FRAME_WIDTH, self.width),
+            (cv2.CAP_PROP_FRAME_HEIGHT, self.height),
+            (cv2.CAP_PROP_FPS, self.target_fps),
+        ):
+            try:
+                cap.set(prop, val)
+            except Exception:
+                pass
     @staticmethod
     def is_mediapipe_available() -> bool:
         try:
@@ -51,6 +158,13 @@ class MediaPipePoseDetector:
     def start(self) -> None:
         # PyQt6 QApplication başlatıldığında LC_NUMERIC sıfırlanabildiği için her açılışta zorla
         ensure_c_numeric_locale()
+        configure_opencv_threads(self.opencv_threads)
+
+        self._last_keypoints = None
+        self._last_inferred_thumb = None
+        self._last_inference_time = 0.0
+        self.inference_count = 0
+        self.motion_skipped_count = 0
 
         try:
             import mediapipe as mp
@@ -91,13 +205,7 @@ class MediaPipePoseDetector:
             raise RuntimeError(f"Poz kestirim motoru başlatılırken beklenmedik hata: {exc}") from exc
 
         try:
-            self._cap = cv2.VideoCapture(self.camera_index)
-            # Windows'ta varsayılan MSMF sürücüsü açılamazsa DirectShow (CAP_DSHOW) yedeklemesi dene
-            if (self._cap is None or not self._cap.isOpened()) and sys.platform.startswith("win"):
-                if self._cap is not None:
-                    self._cap.release()
-                self._cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
-
+            self._cap = self._open_camera()
             if self._cap is None or not self._cap.isOpened():
                 self.release()
                 raise RuntimeError(
@@ -106,37 +214,95 @@ class MediaPipePoseDetector:
                     "kamera izinlerinin açık olduğunu kontrol edin."
                 )
 
-            self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            self._apply_capture_properties(self._cap)
         except RuntimeError:
             raise
         except Exception as exc:
             self.release()
             raise RuntimeError(f"Kamera donanımı başlatılırken hata oluştu: {exc}") from exc
 
-    def read(self) -> Tuple[Optional[np.ndarray], Optional[PoseKeypoints]]:
-        if self._cap is None or self._pose is None:
-            return None, None
+    def read_frame(self, mirror: bool = True) -> Optional[np.ndarray]:
+        """Kameradan tek bir kare yakalar. Gizli önizlemede tam kare kopya/aynalama atlanabilir."""
+        if self._cap is None:
+            return None
         try:
             ok, frame = self._cap.read()
             if not ok or frame is None:
-                return None, None
+                return None
+            return cv2.flip(frame, 1) if mirror else frame
+        except Exception as exc:
+            raise RuntimeError(f"Kameradan kare okunurken hata oluştu: {exc}") from exc
 
-            frame = cv2.flip(frame, 1)  # Ayna görüntüsü (doğal kullanıcı deneyimi)
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    def infer_keypoints(
+        self,
+        frame: np.ndarray,
+        now: Optional[float] = None,
+        force: bool = False,
+        already_mirrored: bool = True,
+    ) -> Tuple[Optional[PoseKeypoints], bool]:
+        """
+        Küçültülmüş kare üzerinde MediaPipe Pose çıkarımı çalıştırır.
+        Kullanıcı tamamen hareketsizse ve kalp atışı (heartbeat) süresi dolmadıysa
+        son geçerli sonucu sıfır çıkarım maliyetiyle döndürür.
+
+        Dönüş: (keypoints, ran_inference)
+        """
+        if self._pose is None:
+            return None, False
+
+        ts = time.monotonic() if now is None else now
+        try:
+            h, w = frame.shape[:2]
+            small = downscale_for_inference(frame, self.inference_width)
+            if not already_mirrored:
+                small = cv2.flip(small, 1)
+
+            motion_diff, thumb_gray = compute_motion_diff(small, self._last_inferred_thumb)
+            self.last_motion_diff = motion_diff
+
+            heartbeat_due = (ts - self._last_inference_time) >= self.heartbeat_interval_seconds
+            if (
+                not force
+                and self.motion_detection_enabled
+                and self._last_keypoints is not None
+                and not heartbeat_due
+                and motion_diff < self.motion_diff_threshold
+            ):
+                self.motion_skipped_count += 1
+                return self._last_keypoints, False
+
+            t0 = time.perf_counter()
+            rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+            rgb.flags.writeable = False  # MediaPipe'ın dahili kopya almasını önler
             result = self._pose.process(rgb)
+            self.last_inference_ms = (time.perf_counter() - t0) * 1000.0
+
+            self._last_inference_time = ts
+            self._last_inferred_thumb = thumb_gray
+            self.inference_count += 1
 
             pose_landmarks = getattr(result, "pose_landmarks", None)
             if not pose_landmarks:
-                return frame, None
-            # Kamera istenen çözünürlüğü vermeyebilir; oran gerçek kareden alınır
-            h, w = frame.shape[:2]
+                self._last_keypoints = None
+                return None, True
+
             kp = keypoints_from_mediapipe(pose_landmarks.landmark, aspect_ratio=w / h)
-            return frame, kp
+            self._last_keypoints = kp
+            return kp, True
         except (AttributeError, TypeError, cv2.error, ValueError, RuntimeError) as exc:
             raise RuntimeError(f"Kare işlenirken görüntü/model hatası oluştu: {exc}") from exc
         except Exception as exc:
             raise RuntimeError(f"Beklenmedik kare okuma hatası: {exc}") from exc
+
+    def read(self) -> Tuple[Optional[np.ndarray], Optional[PoseKeypoints]]:
+        """Tam uyumlu tek adımlı okuma + çıkarım (başsız mod ve senkron yol için)."""
+        if self._cap is None or self._pose is None:
+            return None, None
+        frame = self.read_frame(mirror=True)
+        if frame is None:
+            return None, None
+        kp, _ = self.infer_keypoints(frame, already_mirrored=True)
+        return frame, kp
 
     def release(self) -> None:
         if self._cap is not None:
@@ -151,6 +317,17 @@ class MediaPipePoseDetector:
             except Exception:
                 pass
             self._pose = None
+        self._last_keypoints = None
+        self._last_inferred_thumb = None
+
+
+@lru_cache(maxsize=8)
+def _demo_background(width: int, height: int, phase_text: str) -> np.ndarray:
+    """Demo modunda sabit arka plan tuvalini ve başlık metnini önbelleğe alır."""
+    canvas = np.full((height, width, 3), (46, 26, 17), dtype=np.uint8)  # BGR: #111A2E
+    draw_text(canvas, phase_text, (20, 36), 22, (139, 212, 250), bold=True)
+    canvas.setflags(write=False)
+    return canvas
 
 
 class SyntheticDemoDetector:
@@ -159,42 +336,39 @@ class SyntheticDemoDetector:
     gerçekçi duruş senaryoları (dik -> kambur -> yakın -> yana eğik -> dik) üreten simülatör.
     """
 
-    def __init__(self, width: int = 960, height: int = 540) -> None:
+    def __init__(self, width: int = 640, height: int = 480) -> None:
         self.width = width
         self.height = height
         self._t0 = time.monotonic()
         self._running = False
+        self.last_motion_diff: float = 0.0
+        self.inference_count: int = 0
+        self.motion_skipped_count: int = 0
+        self.last_inference_ms: float = 0.0
 
     def start(self) -> None:
         self._t0 = time.monotonic()
         self._running = True
+        self.inference_count = 0
 
-    def read(self) -> Tuple[Optional[np.ndarray], Optional[PoseKeypoints]]:
-        if not self._running:
-            return None, None
-
+    def _current_state(self) -> Tuple[str, PoseKeypoints]:
         elapsed = (time.monotonic() - self._t0) % 40.0
-        # Temel dik duruş
         nose_y = 0.30
         shoulder_half_w = 0.16
         tilt_dy = 0.0
         phase_text = "DEMO SENARYO: Dik Oturuş"
 
         if 8.0 <= elapsed < 18.0:
-            # Kamburlaşma / öne eğilme
             nose_y = 0.39
             phase_text = "DEMO SENARYO: Kamburlaşma / Öne Eğilme"
         elif 18.0 <= elapsed < 27.0:
-            # Ekrana aşırı yaklaşma (omuz genişliği ve burun-omuz mesafesi birlikte büyür)
             shoulder_half_w = 0.21
             nose_y = 0.22
             phase_text = "DEMO SENARYO: Ekrana Aşırı Yaklaşma"
         elif 27.0 <= elapsed < 35.0:
-            # Yana kaykılma
             tilt_dy = 0.055
             phase_text = "DEMO SENARYO: Yana Kaykılma"
 
-        # Küçük doğal nefes salınımı
         jitter = 0.003 * math.sin(elapsed * 2.5)
         kp = PoseKeypoints(
             nose=Point2D(0.50, nose_y + jitter, 0.99),
@@ -204,37 +378,75 @@ class SyntheticDemoDetector:
             right_ear=Point2D(0.55, nose_y - 0.01, 0.95),
             aspect_ratio=self.width / self.height,
         )
+        return phase_text, kp
 
-        canvas = np.full((self.height, self.width, 3), (46, 26, 17), dtype=np.uint8)  # BGR: #111A2E
-        draw_text(canvas, phase_text, (20, 36), 22, (139, 212, 250), bold=True)
-        return canvas, kp
+    def read_frame(self, mirror: bool = True) -> Optional[np.ndarray]:
+        if not self._running:
+            return None
+        phase_text, _ = self._current_state()
+        return _demo_background(self.width, self.height, phase_text).copy()
+
+    def infer_keypoints(
+        self,
+        frame: np.ndarray,
+        now: Optional[float] = None,
+        force: bool = False,
+        already_mirrored: bool = True,
+    ) -> Tuple[Optional[PoseKeypoints], bool]:
+        if not self._running:
+            return None, False
+        _, kp = self._current_state()
+        self.inference_count += 1
+        return kp, True
+
+    def read(self) -> Tuple[Optional[np.ndarray], Optional[PoseKeypoints]]:
+        if not self._running:
+            return None, None
+        phase_text, kp = self._current_state()
+        self.inference_count += 1
+        return _demo_background(self.width, self.height, phase_text).copy(), kp
 
     def release(self) -> None:
         self._running = False
 
 
+@lru_cache(maxsize=4)
+def _privacy_canvas_template(width: int, height: int) -> np.ndarray:
+    """Gizli önizleme modunda başlığı önceden çizilmiş küçük karanlık tuval şablonu."""
+    canvas = np.full((height, width, 3), (46, 26, 17), dtype=np.uint8)
+    draw_text(
+        canvas,
+        "GİZLİ ÖNİZLEME MODU (Yalnızca İskelet - Ham Görüntü Gizlendi)",
+        (18, 30),
+        15,
+        (218, 204, 191),
+    )
+    canvas.setflags(write=False)
+    return canvas
+
+
+def make_privacy_placeholder_frame() -> np.ndarray:
+    """Gizli önizleme açıkken kamera karesini kopyalamamak için hafif yer tutucu."""
+    return _privacy_canvas_template(PRIVACY_CANVAS_WIDTH, PRIVACY_CANVAS_HEIGHT)
+
+
 def draw_posture_overlay(
-    frame: np.ndarray,
+    frame: Optional[np.ndarray],
     kp: Optional[PoseKeypoints],
     evaluation: Optional[PostureEvaluation],
     hide_background: bool = False,
 ) -> np.ndarray:
     """
     Üst vücut iskeletini ve anlık 3 gösterge bilgisini görüntü üzerine çizer.
-    hide_background=True seçildiğinde kullanıcı gizliliği için kamera arka planı
-    gizlenir, yalnızca anonim iskelet çizimi gösterilir (FR-06).
+    hide_background=True seçildiğinde ham kamera karesi kopyalanmaz; sabit hafif
+    karanlık tuval üzerinde yalnızca anonim iskelet ve önbellekli HUD şeridi çizilir (FR-06).
     """
-    h, w = frame.shape[:2]
-    out = np.full((h, w, 3), (46, 26, 17), dtype=np.uint8) if hide_background else frame.copy()
-
-    if hide_background:
-        draw_text(
-            out,
-            "GİZLİ ÖNİZLEME MODU (Yalnızca İskelet - Ham Görüntü Gizlendi)",
-            (18, 32),
-            17,
-            (218, 204, 191),
-        )
+    if hide_background or frame is None:
+        out = _privacy_canvas_template(PRIVACY_CANVAS_WIDTH, PRIVACY_CANVAS_HEIGHT).copy()
+        h, w = out.shape[:2]
+    else:
+        h, w = frame.shape[:2]
+        out = frame.copy()
 
     if kp is not None and kp.is_reliable:
         ls = (int(kp.left_shoulder.x * w), int(kp.left_shoulder.y * h))
@@ -252,27 +464,21 @@ def draw_posture_overlay(
             cv2.circle(out, pt, 7, (255, 255, 255), -1, cv2.LINE_AA)
             cv2.circle(out, pt, 5, line_color, -1, cv2.LINE_AA)
 
-    if evaluation is not None:
-        status_color = (48, 48, 197) if evaluation.primary_violation != ViolationType.NONE else (112, 124, 13)
-        cv2.rectangle(out, (14, h - 88), (w - 14, h - 14), (24, 33, 20), -1)
-        cv2.rectangle(out, (14, h - 88), (w - 14, h - 14), status_color, 2)
-        lbl = VIOLATION_LABELS_TR[evaluation.primary_violation]
-        draw_text(
-            out,
-            f"Skor: {evaluation.score}/100  |  Durum: {lbl}",
-            (28, h - 56),
-            20,
-            (248, 247, 245),
-            bold=True,
+    if evaluation is not None and w > 40 and h > 95:
+        status_color = (
+            (48, 48, 197)
+            if evaluation.primary_violation != ViolationType.NONE
+            else (112, 124, 13)
         )
-        draw_text(
-            out,
+        lbl = VIOLATION_LABELS_TR[evaluation.primary_violation]
+        line1 = f"Skor: {evaluation.score}/100  |  Durum: {lbl}"
+        line2 = (
             f"Burun-Omuz Düşüşü: %{evaluation.nose_shoulder_drop_ratio*100:.1f}  |  "
             f"Omuz Oranı: {evaluation.shoulder_width_ratio:.2f}x  |  "
-            f"Omuz Eğimi: {evaluation.shoulder_tilt_delta_deg:.1f}°",
-            (28, h - 26),
-            15,
-            (218, 204, 191),
+            f"Omuz Eğimi: {evaluation.shoulder_tilt_delta_deg:.1f}°"
         )
+        strip_w = w - 28
+        strip = render_hud_strip(strip_w, line1, line2, status_color, strip_height=75)
+        out[h - 89 : h - 14, 14 : w - 14] = strip
 
     return out

@@ -62,11 +62,26 @@ class AppConfig:
     # Yerel SQLite veri tabanı (yalnızca sayısal özetler; ham kareler ASLA yazılmaz)
     db_path: Path = field(default_factory=default_db_path)
 
-    # Kamera parametreleri (Tablo 7: 720p / 30 FPS)
+    # Kamera yakalama ve CPU optimizasyon parametreleri
     camera_index: int = 0
-    frame_width: int = 1280
-    frame_height: int = 720
-    target_fps: int = 30
+    frame_width: int = 640
+    frame_height: int = 480
+    target_fps: int = 15
+    inference_width: int = 320       # MediaPipe öncesi hafif giriş genişliği (en-boy korunur)
+    opencv_num_threads: int = 2      # Çekirdek çakışması (oversubscription) kaynaklı takılmayı önler
+
+    # Adaptif çıkarım (inference) ve önizleme FPS kademeleri
+    preview_fps: float = 15.0                # Kamera önizleme akıcılığı
+    calibration_inference_fps: float = 14.0  # Kalibrasyon sırasında hızlı toplama (~12–15 FPS)
+    active_inference_fps: float = 6.0        # Normal izleme / ihlal veya belirgin hareket (~5–8 FPS)
+    eco_inference_fps: float = 2.5           # Duruş kararlı ve iyiyken ekonomik hız (~2–3 FPS)
+    background_inference_fps: float = 1.5    # Simge durumunda / sistem tepsisinde (~1–2 FPS)
+    eco_stable_seconds: float = 6.0          # İhlalsiz + düşük hareketli süre sonunda eko moda geçiş
+
+    # Hafif hareket algılama + zorunlu kalp atışı (yavaş kamburlaşmayı kaçırmamak için)
+    motion_detection_enabled: bool = True
+    motion_diff_threshold: float = 2.5       # 64x48 gri kare ortalama piksel farkı eşiği (0–255)
+    heartbeat_interval_seconds: float = 1.75 # Hareketsiz görünse bile en geç bu sürede zorunlu çıkarım
 
     # Kalibrasyon kare sayısı
     calibration_frames: int = 30

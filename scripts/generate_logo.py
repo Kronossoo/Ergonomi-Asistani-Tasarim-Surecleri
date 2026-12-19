@@ -67,7 +67,8 @@ def _vertical_gradient(size: int, top: Tuple[int, int, int], bottom: Tuple[int, 
             (0, y),
             tuple(int(round(top[i] + (bottom[i] - top[i]) * ratio)) for i in range(3)),
         )
-    return strip.resize((size, size), Image.Resampling.BILINEAR)
+    resample_bilinear = getattr(Image, "Resampling", Image).BILINEAR
+    return strip.resize((size, size), resample_bilinear)
 
 
 def _rounded_mask(size: int, radius_ratio: float = 0.2237) -> Image.Image:
@@ -120,7 +121,8 @@ def build_logo(size: int = SIZE) -> Image.Image:
     mark.putalpha(mark_mask)
     tile = Image.alpha_composite(tile, mark)
 
-    return tile.resize((size, size), Image.Resampling.LANCZOS)
+    resample_lanczos = getattr(Image, "Resampling", Image).LANCZOS
+    return tile.resize((size, size), resample_lanczos)
 
 
 def main() -> None:

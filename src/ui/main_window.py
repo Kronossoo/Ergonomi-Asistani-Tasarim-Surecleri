@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional, Tuple
 
 import cv2
-from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QIcon, QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -57,7 +57,7 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
-from src.ui.detector_worker import DetectorWorker
+from src.ui.detector_worker import AdaptiveFpsScheduler, DetectorWorker
 from src.ui.exercise_panel import ExercisePanel
 from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
 from src.ui.widgets import EmptyState, ScoreRing, WeeklyTrendChart
@@ -174,11 +174,19 @@ class MainWindow(QMainWindow):
 
         # Dedektör, kendi thread'inde kurulabilmesi için fabrika üzerinden üretilir
         self._detector_factory = detector_factory or (
-            (lambda: SyntheticDemoDetector())
+            (lambda: SyntheticDemoDetector(config.frame_width, config.frame_height))
             if demo_mode
             else (
                 lambda: MediaPipePoseDetector(
-                    config.camera_index, config.frame_width, config.frame_height
+                    camera_index=config.camera_index,
+                    width=config.frame_width,
+                    height=config.frame_height,
+                    target_fps=config.target_fps,
+                    inference_width=config.inference_width,
+                    opencv_threads=config.opencv_num_threads,
+                    motion_detection_enabled=config.motion_detection_enabled,
+                    motion_diff_threshold=config.motion_diff_threshold,
+                    heartbeat_interval_seconds=config.heartbeat_interval_seconds,
                 )
             )
         )
@@ -194,11 +202,16 @@ class MainWindow(QMainWindow):
         self.is_monitoring = False
         self._last_log_time = 0.0
         self._closing = False
-        # Canlı görünüm yumuşatma durumu
+        self._ever_shown = False
+        # Canlı görünüm yumuşatma ve değişim-odaklı önbellek durumu
         self._display_score: Optional[float] = None
         self._last_metric_update = 0.0
         self._shown_violation: Optional[ViolationType] = None
         self._shown_region: Optional[str] = None
+        self._shown_status_text: str = ""
+        self._shown_metric_texts: Tuple[str, str, str] = ("", "", "")
+        self._shown_quick_ex_text: str = ""
+        self._last_evaluation = None
 
         saved_profile = self.db.get_latest_calibration()
         self.analyzer: Optional[PostureAnalyzer] = (
@@ -247,7 +260,7 @@ class MainWindow(QMainWindow):
 
         menu = QMenu()
         show_act = QAction("Pencereyi Göster", self)
-        show_act.triggered.connect(self.showNormal)
+        show_act.triggered.connect(self._restore_from_tray)
         toggle_act = QAction("İzlemeyi Başlat / Duraklat", self)
         toggle_act.triggered.connect(self.toggle_monitoring)
         quit_act = QAction("Çıkış", self)
@@ -570,8 +583,9 @@ class MainWindow(QMainWindow):
                         f"İzleme başlatılamadı:\n\n{exc}",
                     )
                     return
-                self.timer.start(33)  # ~30 FPS
+                self.timer.start(max(15, int(round(1000.0 / max(1.0, self.config.preview_fps)))))
             self.is_monitoring = True
+            self._sync_worker_state()
             self._set_monitoring_button(active=True)
 
     def _set_monitoring_button(self, active: bool) -> None:
@@ -586,9 +600,22 @@ class MainWindow(QMainWindow):
         self.toggle_btn.style().polish(self.toggle_btn)
 
     def _start_worker(self) -> bool:
-        """Dedektörü kendi thread'inde başlatır; kurulum hatasını arayüzde gösterir."""
+        """Dedektörü kendi thread'inde adaptif FPS zamanlayıcısıyla başlatır."""
+        scheduler = AdaptiveFpsScheduler(
+            preview_fps=self.config.preview_fps,
+            calibration_fps=self.config.calibration_inference_fps,
+            active_fps=self.config.active_inference_fps,
+            eco_fps=self.config.eco_inference_fps,
+            background_fps=self.config.background_inference_fps,
+            eco_stable_seconds=self.config.eco_stable_seconds,
+        )
         self._thread = QThread(self)
-        self._worker = DetectorWorker(self._detector_factory, interval_ms=33)
+        self._worker = DetectorWorker(self._detector_factory, scheduler=scheduler)
+        self._worker.set_runtime_state(
+            calibrating=self.is_calibrating,
+            background=self._is_background_mode(),
+            hide_preview=self.config.hide_camera_preview,
+        )
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.start)
         self._worker.frame_ready.connect(self._on_worker_frame)
@@ -616,9 +643,9 @@ class MainWindow(QMainWindow):
             self, "Kamera / Model Hatası", f"İzleme başlatılamadı:\n\n{message}"
         )
 
-    def _on_worker_frame(self, frame, keypoints) -> None:
+    def _on_worker_frame(self, frame, keypoints, is_new_inference: bool = True) -> None:
         try:
-            self._handle_frame(frame, keypoints)
+            self._handle_frame(frame, keypoints, is_new_inference=is_new_inference)
         finally:
             # Çizim bitti; işçi sıradaki kareyi gönderebilir
             self.frame_consumed.emit()
@@ -637,8 +664,58 @@ class MainWindow(QMainWindow):
         # İzleme bitince halka son skoru donmuş gibi tutmasın
         self._display_score = None
         self._shown_region = None
+        self._shown_metric_texts = ("", "", "")
+        self._last_evaluation = None
         self.score_ring.set_score(None)
         self._set_status("Durum: Durduruldu")
+
+    def _restore_from_tray(self) -> None:
+        """Sistem tepsisinden veya simge durumundan pencereyi öne getirip önizlemeyi uyandırır."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self._sync_worker_state()
+
+    def _is_background_mode(self) -> bool:
+        """Pencere simge durumuna küçültülmüş veya sistem tepsisine gizlenmiş mi?"""
+        if self.isMinimized():
+            return True
+        if bool(self.windowState() & Qt.WindowState.WindowMinimized):
+            return True
+        if self._ever_shown and not self.isVisible():
+            return True
+        return False
+
+    def _should_render_preview(self) -> bool:
+        """Video katmanı yalnızca pencere görünürken ve Canlı İzleme sekmesindeyken çizilir."""
+        if self._is_background_mode():
+            return False
+        if hasattr(self, "_tabs") and self._tabs.currentIndex() != 0:
+            return False
+        return True
+
+    def _sync_worker_state(self, has_violation: Optional[bool] = None) -> None:
+        if self._worker is not None:
+            self._worker.set_runtime_state(
+                calibrating=self.is_calibrating,
+                background=self._is_background_mode(),
+                has_violation=has_violation,
+                hide_preview=self.config.hide_camera_preview,
+            )
+
+    def showEvent(self, event) -> None:
+        self._ever_shown = True
+        super().showEvent(event)
+        self._sync_worker_state()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._sync_worker_state()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_worker_state()
 
     def start_calibration(self) -> None:
         if not self.is_monitoring:
@@ -647,6 +724,7 @@ class MainWindow(QMainWindow):
                 return
         self.calibrator.start(time.time())
         self.is_calibrating = True
+        self._sync_worker_state(has_violation=False)
         self.calib_bar.setValue(0)
         self.calib_bar.setFormat("Lütfen dik oturun... (%p%)")
         self._set_status("Durum: Kalibrasyon yapılıyor")
@@ -656,6 +734,7 @@ class MainWindow(QMainWindow):
         self.calib_bar.setValue(int(self.calibrator.progress * 100))
         if profile is not None:
             self.is_calibrating = False
+            self._sync_worker_state(has_violation=False)
             self.db.save_calibration(profile)
             self.analyzer = self._build_analyzer(profile)
             self.calib_bar.setFormat("Kalibrasyon Tamamlandı")
@@ -671,6 +750,7 @@ class MainWindow(QMainWindow):
     def _fail_calibration(self, reason: Optional[str]) -> None:
         # Önce bayrak indirilir: uyarı penceresi açıkken zamanlayıcı yeni kare işlemeye devam eder
         self.is_calibrating = False
+        self._sync_worker_state(has_violation=False)
         if self.analyzer is not None:
             self.calib_bar.setValue(100)
             self.calib_bar.setFormat("Önceki Kalibrasyon Kullanılıyor")
@@ -689,6 +769,7 @@ class MainWindow(QMainWindow):
 
     def _on_hide_preview_toggled(self, checked: bool) -> None:
         self.config.hide_camera_preview = checked
+        self._sync_worker_state()
         self._save_preference("hide_camera_preview")
 
     def _on_alert_mode_changed(self, _idx: int = 0) -> None:
@@ -780,42 +861,58 @@ class MainWindow(QMainWindow):
             return
         self._handle_frame(frame, kp)
 
-    def _handle_frame(self, frame, kp) -> None:
-        """Kareyi değerlendirir, kaydeder ve ekrana çizer (iki yol da burayı kullanır)."""
+    def _handle_frame(self, frame, kp, is_new_inference: bool = True) -> None:
+        """Kareyi değerlendirir, kaydeder ve yalnızca görünürse ekrana çizer."""
         now = time.time()
-        if frame is None:
+        in_background = self._is_background_mode()
+
+        if frame is None and not in_background and not self.config.hide_camera_preview:
             if self.is_calibrating and self.calibrator.timed_out(now):
                 self._fail_calibration("Kameradan görüntü alınamıyor. Kameranın açık olduğunu kontrol edin.")
             return
 
-        evaluation = None
+        evaluation = self._last_evaluation
 
         try:
-            if self.is_calibrating:
-                self._calibration_frame(kp, now)
-            elif kp is not None and kp.is_reliable:
-                if self.analyzer is not None:
-                    evaluation = self.analyzer.evaluate(kp, now)
-                    self._update_metrics_ui(evaluation)
+            if is_new_inference:
+                if self.is_calibrating:
+                    self._calibration_frame(kp, now)
+                    evaluation = None
+                    self._last_evaluation = None
+                elif kp is not None and kp.is_reliable:
+                    if self.analyzer is not None:
+                        evaluation = self.analyzer.evaluate(kp, now)
+                        self._last_evaluation = evaluation
+                        has_viol = evaluation.primary_violation != ViolationType.NONE
+                        self._sync_worker_state(has_violation=has_viol)
 
-                    if evaluation.should_alert:
-                        exs = get_exercises_for_region(evaluation.recommended_region)
-                        tip = f" Öneri: {exs[0].title}" if exs else ""
-                        self.notifier.notify("Duruş Uyarısı", evaluation.alert_message + tip)
-                        self.db.log_evaluation(evaluation)
-                        self._last_log_time = now
-                    elif (now - self._last_log_time) >= self.config.log_interval_seconds:
-                        self.db.log_evaluation(evaluation)
-                        self._last_log_time = now
+                        if not in_background:
+                            self._update_metrics_ui(evaluation)
 
-            rendered = draw_posture_overlay(frame, kp, evaluation, hide_background=self.config.hide_camera_preview)
+                        if evaluation.should_alert:
+                            exs = get_exercises_for_region(evaluation.recommended_region)
+                            tip = f" Öneri: {exs[0].title}" if exs else ""
+                            self.notifier.notify("Duruş Uyarısı", evaluation.alert_message + tip)
+                            self.db.log_evaluation(evaluation)
+                            self._last_log_time = now
+                        elif (now - self._last_log_time) >= self.config.log_interval_seconds:
+                            self.db.log_evaluation(evaluation)
+                            self._last_log_time = now
+
+            # Pencere simge durumundaysa, sistem tepsisindeyse veya başka sekmedeyse çizimi tamamen atla
+            if not self._should_render_preview():
+                return
+
+            rendered = draw_posture_overlay(
+                frame, kp, evaluation, hide_background=self.config.hide_camera_preview
+            )
             rgb = cv2.cvtColor(rendered, cv2.COLOR_BGR2RGB)
             h, w, ch = rgb.shape
             qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
             pix = QPixmap.fromImage(qimg).scaled(
                 self.video_label.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+                Qt.TransformationMode.FastTransformation,
             )
             self.video_label.setPixmap(pix)
         except Exception as exc:
@@ -827,37 +924,57 @@ class MainWindow(QMainWindow):
             )
 
     def _set_status(self, text: str) -> None:
-        """Durum yazısını değiştirir; canlı görünümün önbelleğini de sıfırlar."""
+        """Durum yazısını yalnızca metin değiştiğinde günceller."""
         self._shown_violation = None
-        self.status_label.setText(text)
+        if text != self._shown_status_text:
+            self._shown_status_text = text
+            self.status_label.setText(text)
 
     def _update_metrics_ui(self, ev) -> None:
-        # Halka her karede ilerler ama hedefe yaklaşarak; ani sıçrama yerine akıcı hareket
+        # Halka her çıkarımda hedefe yaklaşır; ScoreRing aynı tam sayıdaysa yeniden boyamaz
         if self._display_score is None:
             self._display_score = float(ev.score)
         else:
             self._display_score += SCORE_SMOOTHING * (ev.score - self._display_score)
         self.score_ring.set_score(int(round(self._display_score)))
 
-        # Durum yazısı yalnızca ihlal türü değiştiğinde yeniden çizilir
+        # Durum yazısı yalnızca ihlal türü / metin değiştiğinde yeniden çizilir
         if ev.primary_violation != self._shown_violation:
             self._shown_violation = ev.primary_violation
-            self.status_label.setText(f"Durum: {VIOLATION_LABELS_TR[ev.primary_violation]}")
+            new_status = f"Durum: {VIOLATION_LABELS_TR[ev.primary_violation]}"
+            if new_status != self._shown_status_text:
+                self._shown_status_text = new_status
+                self.status_label.setText(new_status)
 
-        # Sayısal etiketler saniyede ~4 kez yenilenir
+        # Sayısal etiketler en sık METRIC_REFRESH_SECONDS aralığında ve yalnızca metin değiştiyse yenilenir
         if (ev.timestamp - self._last_metric_update) >= METRIC_REFRESH_SECONDS:
             self._last_metric_update = ev.timestamp
-            self.m1_label.setText(f"%{ev.nose_shoulder_drop_ratio * 100:.1f}")
-            self.m2_label.setText(f"{ev.shoulder_width_ratio:.2f}x")
-            self.m3_label.setText(f"{ev.shoulder_tilt_delta_deg:.1f}°")
+            new_metrics = (
+                f"%{ev.nose_shoulder_drop_ratio * 100:.1f}",
+                f"{ev.shoulder_width_ratio:.2f}x",
+                f"{ev.shoulder_tilt_delta_deg:.1f}°",
+            )
+            if new_metrics != self._shown_metric_texts:
+                m1, m2, m3 = new_metrics
+                prev1, prev2, prev3 = self._shown_metric_texts
+                if m1 != prev1:
+                    self.m1_label.setText(m1)
+                if m2 != prev2:
+                    self.m2_label.setText(m2)
+                if m3 != prev3:
+                    self.m3_label.setText(m3)
+                self._shown_metric_texts = new_metrics
 
-        # Egzersiz önerisi yalnızca önerilen bölge değişince güncellenir
+        # Egzersiz önerisi yalnızca önerilen bölge / metin değişince güncellenir
         if ev.primary_violation == ViolationType.NONE:
             self._shown_region = None
         elif ev.recommended_region != self._shown_region:
             self._shown_region = ev.recommended_region
             ex = get_exercises_for_region(ev.recommended_region)[0]
-            self.quick_ex_label.setText(f"<b>{ex.title}</b> ({ex.duration_sec} sn): {ex.description}")
+            new_ex_text = f"<b>{ex.title}</b> ({ex.duration_sec} sn): {ex.description}"
+            if new_ex_text != self._shown_quick_ex_text:
+                self._shown_quick_ex_text = new_ex_text
+                self.quick_ex_label.setText(new_ex_text)
 
     def _on_exercise_completed(self, code: str) -> None:
         """Geri sayım bittiğinde kart bu sinyali yayar; kayıt günlüğe işlenir."""

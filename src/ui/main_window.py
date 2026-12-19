@@ -59,7 +59,7 @@ from src.ui.consent_dialog import KvkkConsentDialog
 from src.ui.detector_worker import DetectorWorker
 from src.ui.exercise_panel import ExercisePanel
 from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
-from src.ui.widgets import ScoreRing, WeeklyTrendChart
+from src.ui.widgets import EmptyState, ScoreRing, WeeklyTrendChart
 
 
 def _format_duration(seconds: float) -> str:
@@ -454,6 +454,17 @@ class MainWindow(QMainWindow):
             "Bugünkü izleme kayıtlarınızdan hazırlanır. Tüm veriler yalnızca bu bilgisayarda tutulur.",
         ))
 
+        # Hiç kayıt yokken rapor yerine yönlendirici blok gösterilir
+        self.report_empty = EmptyState(
+            "◴",
+            "Henüz duruş kaydınız yok",
+            "Kamerayı başlatıp birkaç dakika izleme yaptığınızda günlük özetiniz "
+            "ve haftalık eğiliminiz burada oluşur.",
+            action_text="Kamerayı Başlat",
+        )
+        self.report_empty.action_btn.clicked.connect(self._start_from_empty_state)
+        rep_layout.addWidget(self.report_empty)
+
         self.report_label = QLabel()
         self.report_label.setObjectName("ReportCard")
         self.report_label.setWordWrap(True)
@@ -461,6 +472,7 @@ class MainWindow(QMainWindow):
         rep_layout.addWidget(self.report_label)
 
         weekly_card, weekly_l = _card("Haftalık Eğilim")
+        self._weekly_card = weekly_card
         self.trend_chart = WeeklyTrendChart()
         weekly_l.addWidget(self.trend_chart)
         self.weekly_label = QLabel()
@@ -823,10 +835,25 @@ class MainWindow(QMainWindow):
 
     def _refresh_reports(self) -> None:
         """Rapor sekmesindeki günlük ve haftalık özetleri birlikte yeniler."""
-        self._refresh_daily_report()
-        self._refresh_weekly_report()
+        # Dönüş değerleri kullanılır; aynı özetler ikinci kez sorgulanmasın
+        has_today = self._refresh_daily_report()
+        has_week = self._refresh_weekly_report()
+        self._update_report_visibility(has_today or has_week)
 
-    def _refresh_daily_report(self) -> None:
+    def _update_report_visibility(self, has_data: bool) -> None:
+        """Hiç kayıt yoksa rapor blokları yerine boş durum gösterilir."""
+        self.report_empty.setVisible(not has_data)
+        self.report_label.setVisible(has_data)
+        self._weekly_card.setVisible(has_data)
+
+    def _start_from_empty_state(self) -> None:
+        """Boş durumdaki düğme: canlı sekmeye geçip izlemeyi başlatır."""
+        self._tabs.setCurrentIndex(0)
+        if not self.is_monitoring:
+            self.toggle_monitoring()
+
+    def _refresh_daily_report(self) -> bool:
+        """Günlük özeti yazar; bugün için kayıt varsa True döner."""
         s = self.db.get_daily_summary(sample_seconds=self.config.log_interval_seconds)
         if s["kayit_sayisi"] == 0:
             self.report_label.setText(
@@ -835,7 +862,7 @@ class MainWindow(QMainWindow):
                 "rapor burada oluşur.<br>"
                 f"<b>Tamamlanan Egzersiz:</b> {s['tamamlanan_egzersiz']}"
             )
-            return
+            return False
 
         violations = sorted(s["ihlal_sureleri_sn"].items(), key=lambda kv: kv[1], reverse=True)
         violation_lines = "".join(
@@ -858,9 +885,10 @@ class MainWindow(QMainWindow):
             f"<b>Gönderilen Uyarı:</b> {s['toplam_uyari']} &nbsp;&nbsp; "
             f"<b>Tamamlanan Egzersiz:</b> {s['tamamlanan_egzersiz']}"
         )
+        return True
 
-    def _refresh_weekly_report(self) -> None:
-        """Son 7 günün skor eğilimini sütun grafiği ve özet satırlarıyla gösterir."""
+    def _refresh_weekly_report(self) -> bool:
+        """Haftalık eğilimi çizer; aralıkta izlenen gün varsa True döner."""
         w = self.db.get_weekly_summary(sample_seconds=self.config.log_interval_seconds)
 
         # Grafik, kaydı olmayan günleri de alır; boş günler soluk iz olarak çizilir
@@ -880,7 +908,7 @@ class MainWindow(QMainWindow):
                 header + "<br><br>Bu aralıkta henüz kayıt yok. Birkaç gün izleme "
                 "yaptıkça haftalık eğiliminiz burada oluşur."
             )
-            return
+            return False
 
         self.weekly_label.setText(
             header
@@ -892,6 +920,7 @@ class MainWindow(QMainWindow):
             + f"<b>Gönderilen Uyarı:</b> {w['toplam_uyari']} &nbsp;&nbsp; "
             + f"<b>Tamamlanan Egzersiz:</b> {w['tamamlanan_egzersiz']}"
         )
+        return True
 
     def _on_tab_changed(self, index: int) -> None:
         # Pencere kapanırken Qt sekmeleri silerken de bu sinyali gönderir; o anda

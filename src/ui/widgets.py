@@ -8,7 +8,7 @@ from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
-from src.ui.theme import BORDER, MUTED, TEXT, score_color
+from src.ui.theme import active_palette, score_color
 
 
 class ScoreRing(QWidget):
@@ -29,13 +29,14 @@ class ScoreRing(QWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:
+        pal = active_palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         thickness = 11
         rect = QRectF(thickness / 2, thickness / 2,
                       self._diameter - thickness, self._diameter - thickness)
 
-        track = QPen(QColor(BORDER), thickness)
+        track = QPen(QColor(pal.border), thickness)
         track.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(track)
         p.drawArc(rect, 0, 360 * 16)
@@ -50,14 +51,14 @@ class ScoreRing(QWidget):
         number = QFont("Segoe UI", 30)
         number.setWeight(QFont.Weight.Bold)
         p.setFont(number)
-        p.setPen(QColor(TEXT if self._score is not None else MUTED))
+        p.setPen(QColor(pal.text if self._score is not None else pal.muted))
         text_rect = QRectF(0, -8, self._diameter, self._diameter)
         p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, "—" if self._score is None else str(self._score))
 
         caption = QFont("Segoe UI", 9)
         caption.setWeight(QFont.Weight.DemiBold)
         p.setFont(caption)
-        p.setPen(QColor(MUTED))
+        p.setPen(QColor(pal.muted))
         p.drawText(QRectF(0, 30, self._diameter, self._diameter), Qt.AlignmentFlag.AlignCenter, "/ 100")
         p.end()
 
@@ -92,6 +93,7 @@ class WeeklyTrendChart(QWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:
+        pal = active_palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -107,12 +109,12 @@ class WeeklyTrendChart(QWidget):
         p.setFont(label_font)
 
         # Kılavuz çizgileri ve sol eksen etiketleri
-        guide_pen = QPen(QColor(BORDER), 1, Qt.PenStyle.DashLine)
+        guide_pen = QPen(QColor(pal.border), 1, Qt.PenStyle.DashLine)
         for score in self.GUIDE_SCORES:
             y = plot.bottom() - plot.height() * score / 100.0
             p.setPen(guide_pen)
             p.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
-            p.setPen(QColor(MUTED))
+            p.setPen(QColor(pal.muted))
             p.drawText(
                 QRectF(0, y - 8, pad_left - 6, 16),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
@@ -133,7 +135,7 @@ class WeeklyTrendChart(QWidget):
             if score is None:
                 # Kaydı olmayan gün: zemine oturan soluk bir iz
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(BORDER))
+                p.setBrush(QColor(pal.border))
                 p.drawRoundedRect(QRectF(left, plot.bottom() - 3, bar_width, 3), 1.5, 1.5)
             else:
                 height = max(3.0, plot.height() * score / 100.0)
@@ -146,7 +148,7 @@ class WeeklyTrendChart(QWidget):
                 value_font = QFont("Segoe UI", 8)
                 value_font.setWeight(QFont.Weight.DemiBold)
                 p.setFont(value_font)
-                p.setPen(QColor(TEXT))
+                p.setPen(QColor(pal.text))
                 p.drawText(
                     QRectF(center - slot / 2, plot.bottom() - height - 17, slot, 15),
                     Qt.AlignmentFlag.AlignCenter,
@@ -155,7 +157,7 @@ class WeeklyTrendChart(QWidget):
                 p.setFont(label_font)
 
             # Gün etiketi
-            p.setPen(QColor(MUTED))
+            p.setPen(QColor(pal.muted))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawText(
                 QRectF(center - slot / 2, plot.bottom() + 6, slot, 16),
@@ -164,7 +166,7 @@ class WeeklyTrendChart(QWidget):
             )
 
         # Taban çizgisi
-        p.setPen(QPen(QColor(BORDER), 1))
+        p.setPen(QPen(QColor(pal.border), 1))
         p.drawLine(
             int(plot.left()), int(plot.bottom()), int(plot.right()), int(plot.bottom())
         )

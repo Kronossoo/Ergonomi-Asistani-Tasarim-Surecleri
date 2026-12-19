@@ -27,11 +27,18 @@ def test_stylesheet_icons_exist(qt_app):
 
 
 def test_score_color_thresholds():
-    from src.ui.theme import BAD, GOOD, WARN, score_color
+    from src.ui.theme import LIGHT, score_color
 
-    assert score_color(100) == GOOD and score_color(75) == GOOD
-    assert score_color(74) == WARN and score_color(50) == WARN
-    assert score_color(49) == BAD
+    assert score_color(100) == LIGHT.good and score_color(75) == LIGHT.good
+    assert score_color(74) == LIGHT.warn and score_color(50) == LIGHT.warn
+    assert score_color(49) == LIGHT.bad
+
+
+def test_score_color_follows_the_given_palette():
+    from src.ui.theme import DARK, LIGHT, score_color
+
+    assert score_color(90, DARK) == DARK.good
+    assert score_color(90, DARK) != score_color(90, LIGHT)
 
 
 def test_score_ring_clamps_and_paints(qt_app):

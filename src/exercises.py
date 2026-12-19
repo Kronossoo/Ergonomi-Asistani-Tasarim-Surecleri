@@ -1,4 +1,11 @@
-"""Bölgesel ağrı ve ihlal türlerine yönelik kısa masa başı esneme egzersizleri kataloğu."""
+"""
+Bölgesel ağrı ve ihlal türlerine yönelik kısa masa başı esneme egzersizleri kataloğu.
+
+Her egzersizin `video_url` alanı, hareketin nasıl yapıldığını gösteren herkese açık
+bir YouTube videosunu işaret eder. Video uygulamanın içinde oynatılmaz; kullanıcı
+isterse kendi tarayıcısında açar. Böylece uygulama çevrimdışı kalmayı sürdürür ve
+hiçbir izleme betiği uygulamanın içine girmez.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +20,7 @@ class Exercise:
     region: str        # "boyun", "omuz", "bel", "genel"
     duration_sec: int
     description: str
+    video_url: str     # Tarayıcıda açılan anlatım videosu (uygulama içinde oynatılmaz)
 
 
 EXERCISE_CATALOG: List[Exercise] = [
@@ -22,6 +30,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="boyun",
         duration_sec=30,
         description="Başınızı dik tutarak çenenizi hafifçe geriye çekin, 5 saniye bekleyip gevşeyin (5 tekrar).",
+        video_url="https://www.youtube.com/watch?v=qb9q0ewTa4U",
     ),
     Exercise(
         code="EX-BOYUN-02",
@@ -29,6 +38,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="boyun",
         duration_sec=40,
         description="Kulağınızı yavaşça omzunuza doğru yaklaştırın, her iki taraf için 15–20 saniye tutun.",
+        video_url="https://www.youtube.com/watch?v=1Uw8ObykGxs",
     ),
     Exercise(
         code="EX-OMUZ-01",
@@ -36,6 +46,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="omuz",
         duration_sec=30,
         description="Omuzlarınızı kulaklarınıza doğru kaldırıp geriye ve aşağıya doğru geniş daireler çizin (10 tekrar).",
+        video_url="https://www.youtube.com/watch?v=Oa8Hn6Mh8D0",
     ),
     Exercise(
         code="EX-OMUZ-02",
@@ -43,6 +54,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="omuz",
         duration_sec=35,
         description="Dirseklerinizi geriye alarak kürek kemiklerinizi birbirine yaklaştırın, 5 saniye tutun (6 tekrar).",
+        video_url="https://www.youtube.com/watch?v=QN1oZVMMRjE",
     ),
     Exercise(
         code="EX-BEL-01",
@@ -50,6 +62,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="bel",
         duration_sec=40,
         description="Sandalyede dik oturup gövdenizi yavaşça sağa ve sola çevirin; her yönde 15 saniye bekleyin.",
+        video_url="https://www.youtube.com/watch?v=wVyU_SXqz4w",
     ),
     Exercise(
         code="EX-BEL-02",
@@ -57,6 +70,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="bel",
         duration_sec=45,
         description="Ayağa kalkın, ellerinizi belinize koyup göğsünüzü açarak hafifçe geriye esneyin ve birkaç adım yürüyün.",
+        video_url="https://www.youtube.com/watch?v=YQcMoRjCX2c",
     ),
     Exercise(
         code="EX-GENEL-01",
@@ -64,6 +78,7 @@ EXERCISE_CATALOG: List[Exercise] = [
         region="genel",
         duration_sec=20,
         description="20 saniye boyunca 6 metre uzağa bakın, derin nefes alın ve omurganızı dikleştirin.",
+        video_url="https://www.youtube.com/watch?v=d03Sxkt5CuU",
     ),
 ]
 

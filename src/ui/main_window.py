@@ -14,6 +14,7 @@ SRS kapsamı:
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Callable, Iterable, Optional, Tuple
 
 import cv2
@@ -56,7 +57,7 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
-from src.ui.theme import add_shadow, app_stylesheet, score_color
+from src.ui.theme import MUTED, add_shadow, app_stylesheet, score_color
 from src.ui.widgets import ScoreRing
 
 
@@ -104,6 +105,9 @@ ALERT_MODE_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("Yalnızca Ekran Bildirimi", "visual"),
     ("Yalnızca Sesli", "audio"),
 )
+
+# Haftalık eğilim satırlarındaki gün etiketleri (datetime.weekday() sırasıyla)
+WEEKDAYS_TR: Tuple[str, ...] = ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
 
 STATIC_INTERVAL_OPTIONS: Tuple[Tuple[str, int], ...] = (
     ("10 dakika", 10),
@@ -174,7 +178,7 @@ class MainWindow(QMainWindow):
         )
 
         self._build_ui()
-        self._refresh_daily_report()
+        self._refresh_reports()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._process_frame)
@@ -423,11 +427,18 @@ class MainWindow(QMainWindow):
         add_shadow(self.report_label)
         rep_layout.addWidget(self.report_label)
 
+        self.weekly_label = QLabel()
+        self.weekly_label.setObjectName("ReportCard")
+        self.weekly_label.setWordWrap(True)
+        self.weekly_label.setTextFormat(Qt.TextFormat.RichText)
+        add_shadow(self.weekly_label)
+        rep_layout.addWidget(self.weekly_label)
+
         btn_bar = QHBoxLayout()
         refresh_btn = QPushButton("Raporu Yenile")
         refresh_btn.setObjectName("Secondary")
         refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.clicked.connect(self._refresh_daily_report)
+        refresh_btn.clicked.connect(self._refresh_reports)
 
         wipe_btn = QPushButton("Tüm Yerel Verilerimi Kalıcı Olarak Sil (KVKK)")
         wipe_btn.setObjectName("DangerGhost")
@@ -660,8 +671,13 @@ class MainWindow(QMainWindow):
             return
         ex = EXERCISE_CATALOG[idx]
         self.db.log_exercise_completed(ex.code)
-        self._refresh_daily_report()
+        self._refresh_reports()
         QMessageBox.information(self, "Kaydedildi", f"'{ex.title}' yerel günlüğe kaydedildi.")
+
+    def _refresh_reports(self) -> None:
+        """Rapor sekmesindeki günlük ve haftalık özetleri birlikte yeniler."""
+        self._refresh_daily_report()
+        self._refresh_weekly_report()
 
     def _refresh_daily_report(self) -> None:
         s = self.db.get_daily_summary(sample_seconds=self.config.log_interval_seconds)
@@ -696,13 +712,57 @@ class MainWindow(QMainWindow):
             f"<b>Tamamlanan Egzersiz:</b> {s['tamamlanan_egzersiz']}"
         )
 
+    def _refresh_weekly_report(self) -> None:
+        """Son 7 günün skor eğilimini metin tabanlı çubuklarla gösterir."""
+        w = self.db.get_weekly_summary(sample_seconds=self.config.log_interval_seconds)
+        header = f"<b>Son 7 Gün</b> &nbsp;·&nbsp; {w['baslangic_tr']} – {w['bitis_tr']}<br><br>"
+
+        if w["izlenen_gun"] == 0:
+            self.weekly_label.setText(
+                header + "Bu aralıkta henüz kayıt yok. Birkaç gün izleme yaptıkça "
+                "haftalık eğiliminiz burada oluşur."
+            )
+            return
+
+        rows = []
+        for day in w["gunler"]:
+            weekday = WEEKDAYS_TR[datetime.strptime(day["tarih"], "%Y-%m-%d").weekday()]
+            if not day["kayit_sayisi"]:
+                rows.append(
+                    f"{weekday} {day['tarih_tr'][:5]} &nbsp; "
+                    f"<span style='color:{MUTED}'>kayıt yok</span>"
+                )
+                continue
+            score = day["ortalama_skor"]
+            filled = int(round(score / 5))  # 100 puan = 20 blok
+            bar = "█" * filled + "░" * (20 - filled)
+            rows.append(
+                f"{weekday} {day['tarih_tr'][:5]} &nbsp; "
+                f"<span style='color:{score_color(score)}'>{bar}</span> &nbsp; "
+                f"<b>{score}</b> &nbsp;<span style='color:{MUTED}'>"
+                f"({_format_duration(day['izleme_sn'])})</span>"
+            )
+
+        trend = "<br>".join(rows)
+        self.weekly_label.setText(
+            header
+            + f"<span style='font-family:\"Consolas\",\"DejaVu Sans Mono\",monospace'>{trend}</span>"
+            + "<br><br>"
+            + f"<b>Haftalık Ortalama:</b> {w['ortalama_skor']} / 100 &nbsp;&nbsp; "
+            + f"<b>İzlenen Gün:</b> {w['izlenen_gun']} / 7<br>"
+            + f"<b>Toplam İzleme:</b> {_format_duration(w['izleme_sn'])} &nbsp;&nbsp; "
+            + f"<b>Düzgün Duruş:</b> %{w['duzgun_yuzde']}<br>"
+            + f"<b>Gönderilen Uyarı:</b> {w['toplam_uyari']} &nbsp;&nbsp; "
+            + f"<b>Tamamlanan Egzersiz:</b> {w['tamamlanan_egzersiz']}"
+        )
+
     def _on_tab_changed(self, index: int) -> None:
         # Pencere kapanırken Qt sekmeleri silerken de bu sinyali gönderir; o anda
         # veri tabanı kapalı olduğundan rapor yenilenmez.
         if self._closing:
             return
         if self._tabs.widget(index) is self._report_tab:
-            self._refresh_daily_report()
+            self._refresh_reports()
 
     @staticmethod
     def _violation_label(code: str) -> str:
@@ -724,7 +784,7 @@ class MainWindow(QMainWindow):
             self.analyzer = None
             self.calib_bar.setValue(0)
             self.calib_bar.setFormat("Kalibrasyon Bekleniyor (%p%)")
-            self._refresh_daily_report()
+            self._refresh_reports()
             QMessageBox.information(self, "Silindi", "Tüm yerel verileriniz kalıcı olarak silindi.")
 
     def closeEvent(self, event) -> None:

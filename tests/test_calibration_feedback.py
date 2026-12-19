@@ -113,7 +113,10 @@ def window(tmp_path, monkeypatch):
     clock = [time.time()]
     monkeypatch.setattr(mw, "time", SimpleNamespace(time=lambda: clock[0]))
 
-    win = mw.MainWindow(AppConfig(db_path=tmp_path / "ui.db"), demo_mode=True)
+    # Kareler testte elle çekilir; dedektör işçi thread'inde değil burada yaşar
+    win = mw.MainWindow(
+        AppConfig(db_path=tmp_path / "ui.db"), demo_mode=True, threaded=False
+    )
     win.db.set_kvkk_consent(True)
     win.detector = _NoPersonDetector()
     yield win, warnings, clock

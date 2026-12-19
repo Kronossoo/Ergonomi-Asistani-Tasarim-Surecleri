@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional, Tuple
 
 import cv2
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QIcon, QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -57,6 +57,7 @@ from src.posture_metrics import (
     ViolationType,
 )
 from src.ui.consent_dialog import KvkkConsentDialog
+from src.ui.detector_worker import DetectorWorker
 from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
 from src.ui.widgets import ScoreRing, WeeklyTrendChart
 
@@ -147,11 +148,16 @@ def _select_by_data(combo: QComboBox, value: object, fallback_index: int) -> Non
 
 
 class MainWindow(QMainWindow):
+    # İşçiye "kareyi çizdim, sıradakini gönderebilirsin" demek için
+    frame_consumed = pyqtSignal()
+
     def __init__(
         self,
         config: AppConfig,
         demo_mode: bool = False,
         cli_overrides: Optional[Iterable[str]] = None,
+        detector_factory: Optional[Callable[[], object]] = None,
+        threaded: bool = True,
     ) -> None:
         super().__init__()
         self.config = config
@@ -165,12 +171,21 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1080, 700)
         self._apply_theme(self.config.theme)
 
-        # Dedektör ve analiz bileşenleri
-        self.detector = (
-            SyntheticDemoDetector()
+        # Dedektör, kendi thread'inde kurulabilmesi için fabrika üzerinden üretilir
+        self._detector_factory = detector_factory or (
+            (lambda: SyntheticDemoDetector())
             if demo_mode
-            else MediaPipePoseDetector(config.camera_index, config.frame_width, config.frame_height)
+            else (
+                lambda: MediaPipePoseDetector(
+                    config.camera_index, config.frame_width, config.frame_height
+                )
+            )
         )
+        self._threaded = threaded
+        self._thread: Optional[QThread] = None
+        self._worker: Optional[DetectorWorker] = None
+        # Senkron yol (threaded=False) ve testler bu dedektörü kullanır
+        self.detector = None if threaded else self._detector_factory()
         self.calibrator = CalibrationCollector(
             config.calibration_frames, timeout_seconds=config.calibration_timeout_seconds
         )
@@ -199,6 +214,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._refresh_reports()
 
+        # Senkron yolda kareleri çeken zamanlayıcı (thread'li yolda işçi kendi zamanlar)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._process_frame)
 
@@ -502,32 +518,82 @@ class MainWindow(QMainWindow):
         else:
             if not self._ensure_kvkk_consent():
                 return
-            try:
-                self.detector.start()
-            except Exception as exc:
-                self.detector.release()
-                QMessageBox.critical(
-                    self,
-                    "Kamera / Model Hatası",
-                    f"İzleme başlatılamadı:\n\n{exc}",
-                )
-                return
+            if self._threaded:
+                if not self._start_worker():
+                    return
+            else:
+                try:
+                    self.detector.start()
+                except Exception as exc:
+                    self.detector.release()
+                    QMessageBox.critical(
+                        self,
+                        "Kamera / Model Hatası",
+                        f"İzleme başlatılamadı:\n\n{exc}",
+                    )
+                    return
+                self.timer.start(33)  # ~30 FPS
             self.is_monitoring = True
+            self._set_monitoring_button(active=True)
+
+    def _set_monitoring_button(self, active: bool) -> None:
+        """İzleme düğmesinin yazısını ve stilini duruma göre günceller."""
+        if active:
             self.toggle_btn.setText("Kamerayı Durdur (Donanımı Kapat)")
             self.toggle_btn.setObjectName("Danger")
-            self.toggle_btn.style().unpolish(self.toggle_btn)
-            self.toggle_btn.style().polish(self.toggle_btn)
-            self.timer.start(33)  # ~30 FPS
+        else:
+            self.toggle_btn.setText("Kamerayı Başlat" + (" (Demo)" if self.demo_mode else ""))
+            self.toggle_btn.setObjectName("Primary")
+        self.toggle_btn.style().unpolish(self.toggle_btn)
+        self.toggle_btn.style().polish(self.toggle_btn)
+
+    def _start_worker(self) -> bool:
+        """Dedektörü kendi thread'inde başlatır; kurulum hatasını arayüzde gösterir."""
+        self._thread = QThread(self)
+        self._worker = DetectorWorker(self._detector_factory, interval_ms=33)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.start)
+        self._worker.frame_ready.connect(self._on_worker_frame)
+        self._worker.failed.connect(self._on_worker_failed)
+        self.frame_consumed.connect(self._worker.frame_consumed)
+        self._thread.start()
+        return True
+
+    def _teardown_worker(self) -> None:
+        """İşçiyi durdurup thread'in gerçekten bittiğini bekler."""
+        worker, thread = self._worker, self._thread
+        self._worker, self._thread = None, None
+        if worker is not None:
+            # stop() çağrıyı işçinin kendi thread'ine aktarır (kamera orada açıldı)
+            worker.stop()
+        if thread is not None:
+            thread.quit()
+            if not thread.wait(3000):
+                thread.terminate()
+                thread.wait(1000)
+
+    def _on_worker_failed(self, message: str) -> None:
+        self.stop_monitoring()
+        QMessageBox.critical(
+            self, "Kamera / Model Hatası", f"İzleme başlatılamadı:\n\n{message}"
+        )
+
+    def _on_worker_frame(self, frame, keypoints) -> None:
+        try:
+            self._handle_frame(frame, keypoints)
+        finally:
+            # Çizim bitti; işçi sıradaki kareyi gönderebilir
+            self.frame_consumed.emit()
 
     def stop_monitoring(self) -> None:
         self.timer.stop()
-        self.detector.release()  # FR-06: Kamera anında serbest bırakılır
+        if self._threaded:
+            self._teardown_worker()  # FR-06: Kamera donanımı burada iade edilir
+        elif self.detector is not None:
+            self.detector.release()
         self.is_monitoring = False
         self.is_calibrating = False
-        self.toggle_btn.setText("Kamerayı Başlat" + (" (Demo)" if self.demo_mode else ""))
-        self.toggle_btn.setObjectName("Primary")
-        self.toggle_btn.style().unpolish(self.toggle_btn)
-        self.toggle_btn.style().polish(self.toggle_btn)
+        self._set_monitoring_button(active=False)
         self.video_label.setPixmap(QPixmap())
         self.video_label.setText("Kamera kapatıldı ve donanım serbest bırakıldı.")
         # İzleme bitince halka son skoru donmuş gibi tutmasın
@@ -663,6 +729,7 @@ class MainWindow(QMainWindow):
                 return
 
     def _process_frame(self) -> None:
+        """Senkron yol: dedektörden bir kare çekip işler (thread'siz mod ve testler)."""
         try:
             frame, kp = self.detector.read()
         except Exception as exc:
@@ -673,7 +740,10 @@ class MainWindow(QMainWindow):
                 f"Kamera veya poz kestirim akışı sırasında hata oluştu:\n\n{exc}",
             )
             return
+        self._handle_frame(frame, kp)
 
+    def _handle_frame(self, frame, kp) -> None:
+        """Kareyi değerlendirir, kaydeder ve ekrana çizer (iki yol da burayı kullanır)."""
         now = time.time()
         if frame is None:
             if self.is_calibrating and self.calibrator.timed_out(now):
@@ -866,6 +936,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._closing = True
+        # stop_monitoring işçiyi durdurup thread'in bitmesini bekler
         self.stop_monitoring()
         self.db.close()
         super().closeEvent(event)

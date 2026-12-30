@@ -10,6 +10,7 @@ Gizlilik ilkesi (NFR-02):
 
 from __future__ import annotations
 
+import csv
 import sqlite3
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -17,7 +18,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.exercises import EXERCISE_CATALOG
-from src.posture_metrics import CalibrationProfile, PostureEvaluation
+from src.logger import wipe_log_files
+from src.posture_metrics import (
+    CalibrationProfile,
+    PostureEvaluation,
+    VIOLATION_LABELS_TR,
+    ViolationType,
+)
 
 GOOD_SCORE = 75  # Arayüzde yeşil gösterilen skor; bu ve üstü "düzgün duruş" sayılır
 
@@ -40,10 +47,28 @@ def _utc_date_range(start: datetime, end: datetime) -> Tuple[str, str]:
 class LocalDatabase:
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._configure_pragmas()
         self._init_schema()
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
+
+    def _configure_pragmas(self) -> None:
+        """Eşzamanlı okuma/yazma dayanıklılığı için WAL kipini (güvenli yedeklemeyle) etkinleştirir."""
+        for pragma in (
+            "PRAGMA foreign_keys = ON;",
+            "PRAGMA journal_mode = WAL;",
+            "PRAGMA synchronous = NORMAL;",
+        ):
+            try:
+                self._conn.execute(pragma)
+            except sqlite3.Error:
+                pass
 
     def _init_schema(self) -> None:
         cur = self._conn.cursor()
@@ -104,16 +129,16 @@ class LocalDatabase:
                 ON egzersiz_gecmisi(tamamlanma_tarihi);
             """
         )
-        # D3 egzersiz kataloğunu başlangıçta doldur
-        for ex in EXERCISE_CATALOG:
-            cur.execute(
-                """
-                INSERT OR IGNORE INTO egzersiz (kod, baslik, bolge, sure_sn, aciklama)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (ex.code, ex.title, ex.region, ex.duration_sec, ex.description),
-            )
-        self._conn.commit()
+        # D3 egzersiz kataloğunu tek atomik transaction içinde doldur
+        with self.conn:
+            for ex in EXERCISE_CATALOG:
+                self.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO egzersiz (kod, baslik, bolge, sure_sn, aciklama)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (ex.code, ex.title, ex.region, ex.duration_sec, ex.description),
+                )
 
     # --- KVKK Rıza Yönetimi (FR-01) ---
     def has_kvkk_consent(self) -> bool:
@@ -123,28 +148,28 @@ class LocalDatabase:
         return bool(row and row["onaylandi"] == 1)
 
     def set_kvkk_consent(self, approved: bool) -> None:
-        self._conn.execute(
-            "INSERT INTO kvkk_onay (onaylandi, onay_tarihi) VALUES (?, ?)",
-            (1 if approved else 0, datetime.now(timezone.utc).isoformat()),
-        )
-        self._conn.commit()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO kvkk_onay (onaylandi, onay_tarihi) VALUES (?, ?)",
+                (1 if approved else 0, datetime.now(timezone.utc).isoformat()),
+            )
 
     # --- D1: Kalibrasyon Profili (FR-02) ---
     def save_calibration(self, profile: CalibrationProfile) -> int:
-        cur = self._conn.execute(
-            """
-            INSERT INTO kalibrasyon_profili
-                (burun_omuz_mesafesi, omuz_genisligi, omuz_egim_acisi, olusturma_tarihi)
-            VALUES (?, ?, ?, ?)
-            """,
-            (
-                profile.baseline_nose_shoulder_dist,
-                profile.baseline_shoulder_width,
-                profile.baseline_shoulder_tilt_deg,
-                profile.created_at,
-            ),
-        )
-        self._conn.commit()
+        with self.conn:
+            cur = self.conn.execute(
+                """
+                INSERT INTO kalibrasyon_profili
+                    (burun_omuz_mesafesi, omuz_genisligi, omuz_egim_acisi, olusturma_tarihi)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    profile.baseline_nose_shoulder_dist,
+                    profile.baseline_shoulder_width,
+                    profile.baseline_shoulder_tilt_deg,
+                    profile.created_at,
+                ),
+            )
         profile.profile_id = int(cur.lastrowid)
         return profile.profile_id
 
@@ -165,33 +190,33 @@ class LocalDatabase:
     # --- D2: Duruş Logları (FR-07) ---
     def log_evaluation(self, ev: PostureEvaluation) -> int:
         dt = datetime.fromtimestamp(ev.timestamp, tz=timezone.utc)
-        cur = self._conn.execute(
-            """
-            INSERT INTO durus_loglari (
-                zaman_damgasi, tarih, durus_skoru, burun_omuz_dusus,
-                omuz_genislik_orani, omuz_egim_farki, ihlal_turu, uyari_gonderildi
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                dt.isoformat(),
-                dt.strftime("%Y-%m-%d"),
-                ev.score,
-                ev.nose_shoulder_drop_ratio,
-                ev.shoulder_width_ratio,
-                ev.shoulder_tilt_delta_deg,
-                ev.primary_violation.value,
-                1 if ev.should_alert else 0,
-            ),
-        )
-        self._conn.commit()
+        with self.conn:
+            cur = self.conn.execute(
+                """
+                INSERT INTO durus_loglari (
+                    zaman_damgasi, tarih, durus_skoru, burun_omuz_dusus,
+                    omuz_genislik_orani, omuz_egim_farki, ihlal_turu, uyari_gonderildi
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dt.isoformat(),
+                    dt.strftime("%Y-%m-%d"),
+                    ev.score,
+                    ev.nose_shoulder_drop_ratio,
+                    ev.shoulder_width_ratio,
+                    ev.shoulder_tilt_delta_deg,
+                    ev.primary_violation.value,
+                    1 if ev.should_alert else 0,
+                ),
+            )
         return int(cur.lastrowid)
 
     def log_exercise_completed(self, exercise_code: str) -> None:
-        self._conn.execute(
-            "INSERT INTO egzersiz_gecmisi (egzersiz_kodu, tamamlanma_tarihi) VALUES (?, ?)",
-            (exercise_code, datetime.now(timezone.utc).isoformat()),
-        )
-        self._conn.commit()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO egzersiz_gecmisi (egzersiz_kodu, tamamlanma_tarihi) VALUES (?, ?)",
+                (exercise_code, datetime.now(timezone.utc).isoformat()),
+            )
 
     def get_daily_summary(
         self, date_str: Optional[str] = None, sample_seconds: float = 60.0
@@ -327,6 +352,69 @@ class LocalDatabase:
             "tamamlanan_egzersiz": sum(d["tamamlanan_egzersiz"] for d in daily),
         }
 
+    def count_logs(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS adet FROM durus_loglari").fetchone()
+        return int(row["adet"] or 0)
+
+    def export_logs_csv(self, output_path: Path) -> int:
+        """
+        Tüm duruş kayıtlarını Excel Türkçe uyumlu UTF-8 BOM (utf-8-sig) biçiminde
+        CSV dosyasına aktarır ve yazılan kayıt sayısını döndürür.
+        """
+        target = Path(output_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rows = self._conn.execute(
+            """
+            SELECT
+                zaman_damgasi,
+                durus_skoru,
+                ihlal_turu,
+                burun_omuz_dusus,
+                omuz_genislik_orani,
+                omuz_egim_farki,
+                uyari_gonderildi
+            FROM durus_loglari
+            ORDER BY zaman_damgasi ASC, id ASC
+            """
+        ).fetchall()
+
+        with target.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(
+                [
+                    "Tarih/Saat (Yerel)",
+                    "Duruş Skoru (0-100)",
+                    "Birincil İhlal",
+                    "Burun-Omuz Düşüşü (%)",
+                    "Omuz Genişliği Oranı (x)",
+                    "Omuz Eğim Farkı (°)",
+                    "Uyarı Gönderildi",
+                ]
+            )
+            for r in rows:
+                try:
+                    local_dt = datetime.fromisoformat(r["zaman_damgasi"]).astimezone()
+                    ts_str = local_dt.strftime("%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    ts_str = str(r["zaman_damgasi"])
+                code = str(r["ihlal_turu"])
+                try:
+                    viol_tr = VIOLATION_LABELS_TR[ViolationType(code)]
+                except ValueError:
+                    viol_tr = code
+                writer.writerow(
+                    [
+                        ts_str,
+                        int(r["durus_skoru"]),
+                        viol_tr,
+                        f"{float(r['burun_omuz_dusus']) * 100.0:.1f}",
+                        f"{float(r['omuz_genislik_orani']):.2f}",
+                        f"{float(r['omuz_egim_farki']):.1f}",
+                        "Evet" if int(r["uyari_gonderildi"]) else "Hayır",
+                    ]
+                )
+        return len(rows)
+
     def get_recent_logs(self, limit: int = 30) -> List[Dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT * FROM durus_loglari ORDER BY id DESC LIMIT ?", (limit,)
@@ -340,30 +428,33 @@ class LocalDatabase:
         return {str(r["anahtar"]): str(r["deger"]) for r in rows}
 
     def save_preference(self, key: str, value: Any) -> None:
-        """Tek bir tercihi yazar; anahtar daha önce kayıtlıysa değerini günceller."""
-        self._conn.execute(
-            """
-            INSERT INTO ayarlar (anahtar, deger, guncelleme_tarihi) VALUES (?, ?, ?)
-            ON CONFLICT(anahtar) DO UPDATE SET
-                deger = excluded.deger,
-                guncelleme_tarihi = excluded.guncelleme_tarihi
-            """,
-            (key, str(value), datetime.now(timezone.utc).isoformat()),
-        )
-        self._conn.commit()
+        """Tek bir tercihi atomik olarak yazar; anahtar kayıtlıysa değerini günceller."""
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO ayarlar (anahtar, deger, guncelleme_tarihi) VALUES (?, ?, ?)
+                ON CONFLICT(anahtar) DO UPDATE SET
+                    deger = excluded.deger,
+                    guncelleme_tarihi = excluded.guncelleme_tarihi
+                """,
+                (key, str(value), datetime.now(timezone.utc).isoformat()),
+            )
 
     # --- KVKK Veri Silme Hakkı (FR-06) ---
     def delete_all_user_data(self) -> None:
-        self._conn.executescript(
-            """
-            DELETE FROM durus_loglari;
-            DELETE FROM kalibrasyon_profili;
-            DELETE FROM egzersiz_gecmisi;
-            DELETE FROM kvkk_onay;
-            DELETE FROM ayarlar;
-            """
-        )
-        self._conn.commit()
+        """
+        Tüm kullanıcı tablolarını tek bir atomik transaction içinde temizler;
+        herhangi bir adımda hata oluşursa otomatik ROLLBACK ile veri bütünlüğü korunur.
+        Ardından aynı dizindeki yerel olay günlüklerini (ergonomi.log*) siler.
+        """
+        with self.conn:
+            self.conn.execute("DELETE FROM durus_loglari")
+            self.conn.execute("DELETE FROM kalibrasyon_profili")
+            self.conn.execute("DELETE FROM egzersiz_gecmisi")
+            self.conn.execute("DELETE FROM kvkk_onay")
+            self.conn.execute("DELETE FROM ayarlar")
+        if str(self.db_path) != ":memory:":
+            wipe_log_files(self.db_path.parent)
 
     def close(self) -> None:
         self._conn.close()

@@ -26,6 +26,9 @@ def test_default_db_path_windows_and_linux(monkeypatch: pytest.MonkeyPatch, tmp_
     win_db = default_db_path(platform_override="win32")
     assert win_db == tmp_path / "AppDataLocal" / "ErgonomiAsistani" / "ergonomi.db"
 
+    mac_db = default_db_path(platform_override="darwin")
+    assert mac_db == Path.home() / "Library" / "Application Support" / "ErgonomiAsistani" / "ergonomi.db"
+
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
     lin_db = default_db_path(platform_override="linux")
     assert lin_db == tmp_path / "xdg_data" / "ergonomi_asistani" / "ergonomi.db"
@@ -91,6 +94,7 @@ def test_packaging_files_exist_and_spec_syntax_valid():
         "src.config",
         "src.database",
         "src.exercises",
+        "src.logger",
         "src.notifier",
         "src.pose_detector",
         "src.posture_metrics",
@@ -99,6 +103,7 @@ def test_packaging_files_exist_and_spec_syntax_valid():
         "src.ui.consent_dialog",
         "src.ui.detector_worker",
         "src.ui.exercise_panel",
+        "src.ui.help_dialog",
         "src.ui.theme",
         "src.ui.widgets",
         "PIL.ImageFont",
@@ -172,6 +177,25 @@ def test_windows_camera_dshow_priority_and_capture_props(monkeypatch: pytest.Mon
     assert cap2 is not None and cap2.isOpened()
     assert first_cap.released is True
     assert calls == [(0, cv2.CAP_DSHOW), (0, None)]
+
+    # 3) Linux CAP_V4L2 ve macOS CAP_AVFOUNDATION öncelik/yedekleme kontrolü
+    for plat_name, api_attr in (("linux", "CAP_V4L2"), ("darwin", "CAP_AVFOUNDATION")):
+        expected_api = getattr(cv2, api_attr, None)
+        if expected_api is None:
+            continue
+        calls.clear()
+        closed_first = _FakeCap(opened=False)
+        monkeypatch.setattr(
+            cv2,
+            "VideoCapture",
+            lambda idx, api=None, _f=closed_first, _e=expected_api: (
+                calls.append((idx, api)) or (_f if api == _e else _FakeCap(opened=True))
+            ),
+        )
+        cap_unix = det._open_camera(platform_override=plat_name)
+        assert cap_unix is not None and cap_unix.isOpened()
+        assert closed_first.released is True
+        assert calls == [(0, expected_api), (0, None)]
 
 
 def test_cpu_thread_env_defaults_do_not_override_user(monkeypatch: pytest.MonkeyPatch):

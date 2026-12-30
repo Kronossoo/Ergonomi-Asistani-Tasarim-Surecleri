@@ -18,11 +18,12 @@ import json
 import math
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-# Matplotlib önbellek dizinini yazılabilir bir yere yönlendir
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/mplconfig")
+# Matplotlib önbellek dizinini çapraz platform yazılabilir bir yere yönlendir
+os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "ergonomi_mplconfig"))
 
 import matplotlib
 

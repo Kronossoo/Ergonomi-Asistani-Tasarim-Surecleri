@@ -67,9 +67,11 @@ jobs:
           - os: ubuntu-22.04
             label: Ubuntu 22.04 Linux (GLIBC 2.35)
             artifact: ErgonomiAsistani-Linux-Portable-onedir
+            artifact_path: dist/ErgonomiAsistani/
           - os: macos-latest
             label: macOS
             artifact: ErgonomiAsistani-macOS-App
+            artifact_path: dist/ErgonomiAsistani.app/
     steps:
       - name: Depoyu İndir (Checkout)
         uses: actions/checkout@v4
@@ -94,6 +96,12 @@ jobs:
           python -m pip install --upgrade pip wheel setuptools
           python -m pip install -r requirements.txt
 
+      - name: Birim Testlerini Çalıştır (macOS)
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+
       - name: Uygulama İkonunu Üret
         run: python scripts/generate_icon.py
 
@@ -111,26 +119,22 @@ jobs:
             --db "$RUNNER_TEMP/smoke.db"
           test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
 
-      - name: Derlenen Uygulamayı Duman Testinden Geçir (macOS)
+      - name: macOS .app Paketinin Kamera İznini ve Çalışmasını Doğrula
         if: runner.os == 'macOS'
-        run: |
-          ./dist/ErgonomiAsistani/ErgonomiAsistani --demo --headless --duration 3 \
-            --db "$RUNNER_TEMP/smoke.db"
-          test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
-
-      - name: macOS .app Paketinin Kamera İznini Doğrula
-        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           plist="dist/ErgonomiAsistani.app/Contents/Info.plist"
           test -f "$plist" || { echo ".app paketi uretilmedi!"; exit 1; }
           /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$plist"
+          ./dist/ErgonomiAsistani.app/Contents/MacOS/ErgonomiAsistani --demo --headless --duration 3 \
+            --db "$RUNNER_TEMP/smoke.db"
+          test -f "$RUNNER_TEMP/smoke.db" || { echo "SQLite veritabani olusturulmadi!"; exit 1; }
 
       - name: Artifact Yükle
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: |
-            dist/ErgonomiAsistani/
-            dist/ErgonomiAsistani.app/
-          if-no-files-found: warn
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
           retention-days: 30

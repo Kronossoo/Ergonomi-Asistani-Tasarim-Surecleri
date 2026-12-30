@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Iterable
@@ -25,6 +26,9 @@ from typing import Iterable
 # Doğrudan `python src/main.py` ile çalıştırıldığında proje kökünü sys.path'e ekle
 if __package__ in (None, "") and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# Salt-okunur $HOME/.config ortamlarında Matplotlib önbellek uyarısını önle
+os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "ergonomi_mplconfig"))
 
 
 def _configure_cpu_thread_env(default_threads: str = "2") -> None:
@@ -70,6 +74,7 @@ ensure_c_numeric_locale()
 
 from src.database import LocalDatabase  # noqa: E402
 from src.exercises import get_exercises_for_region  # noqa: E402
+from src.logger import setup_logger  # noqa: E402
 from src.notifier import LocalNotifier  # noqa: E402
 from src.pose_detector import (  # noqa: E402
     MediaPipePoseDetector,
@@ -86,6 +91,8 @@ from src.posture_metrics import (  # noqa: E402
 def run_headless(config: AppConfig, demo_mode: bool, duration_sec: float) -> None:
     ensure_c_numeric_locale()
     configure_opencv_threads(config.opencv_num_threads)
+    logger = setup_logger(config.db_path.parent)
+    logger.info("Bassiz mod baslatildi (demo=%s)", demo_mode)
     db = LocalDatabase(config.db_path)
     db.set_kvkk_consent(True)
     notifier = LocalNotifier(alert_mode=config.alert_mode)
@@ -201,6 +208,7 @@ def run_gui(config: AppConfig, demo_mode: bool, cli_overrides: Iterable[str] = (
         win.show()
         sys.exit(app.exec())
     except Exception as exc:
+        setup_logger(config.db_path.parent).error("GUI baslatma hatasi: %s", type(exc).__name__)
         QMessageBox.critical(
             None,
             "Uygulama Başlatma Hatası",
@@ -216,7 +224,8 @@ def main() -> None:
     parser.add_argument("--demo", action="store_true", help="Kamera yerine yerleşik sentetik duruş simülatörüyle çalıştır")
     parser.add_argument("--headless", action="store_true", help="GUI olmadan terminal modunda çalıştır")
     parser.add_argument("--duration", type=float, default=14.0, help="Başsız mod çalışma süresi (saniye)")
-    parser.add_argument("--camera", type=int, default=0, help="OpenCV kamera indeksi")
+    parser.add_argument("--camera", type=int, default=None,
+                        help="OpenCV kamera indeksi — verilmezse kayıtlı tercih kullanılır")
     parser.add_argument("--db", type=Path, default=default_db_path(), help="Yerel SQLite dosya yolu")
     parser.add_argument("--interval", type=int, choices=[10, 20, 30, 60], default=None,
                         help="Sabit duruş uyarı aralığı (dk) — verilmezse kayıtlı tercih kullanılır")
@@ -226,7 +235,10 @@ def main() -> None:
 
     # Yalnızca açıkça verilen bayraklar kayıtlı tercihin yerine geçer
     overrides = set()
-    cfg = AppConfig(db_path=args.db, camera_index=args.camera)
+    cfg = AppConfig(db_path=args.db)
+    if args.camera is not None:
+        cfg.camera_index = args.camera
+        overrides.add("camera_index")
     if args.interval is not None:
         cfg.static_posture_minutes = args.interval
         overrides.add("static_posture_minutes")

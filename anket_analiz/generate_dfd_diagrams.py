@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import tempfile
 
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/mplconfig")
+os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "ergonomi_mplconfig"))
 
 import matplotlib
 

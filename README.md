@@ -29,6 +29,7 @@
 ├── scripts/
 │   ├── generate_logo.py                                      # Uygulama logosunu PNG + .ico olarak üretir
 │   ├── generate_icon.py                                      # PNG -> .ico ikon üretici
+│   ├── benchmark_cpu.py                                      # Eski ve yeni mimarinin CPU karşılaştırması
 │   ├── build_windows.bat                                     # Tek tıkla Windows .exe derleme betiği
 │   └── build_unix.sh                                         # Ubuntu/Linux ve macOS derleme betiği
 ├── anket_analiz/                                             # Tekrar çalıştırılabilir anket + sunum boru hattı
@@ -44,15 +45,21 @@
 │   ├── config.py                                             # Eşik ayarları, %LOCALAPPDATA% DB yolu, sys._MEIPASS
 │   ├── posture_metrics.py                                    # 3 duruş göstergesi, kalibrasyon ve karar motoru
 │   ├── pose_detector.py                                      # OpenCV + MediaPipe BlazePose & Demo simülatörü
-│   ├── database.py                                           # Yerel SQLite (D1, D2, D3) ve KVKK veri silme
+│   ├── database.py                                           # Yerel SQLite (D1, D2, D3), CSV dışa aktarma ve KVKK veri silme
 │   ├── exercises.py                                          # Boyun, omuz, bel esneme egzersiz kataloğu
-│   ├── notifier.py                                           # Linux notify-send / Windows Toast / Sesli uyarı
+│   ├── notifier.py                                           # Windows / Linux / macOS bildirimleri ve sesli uyarı
+│   ├── logger.py                                             # KVKK uyumlu yerel olay günlüğü (ergonomi.log)
+│   ├── text_overlay.py                                       # Önizleme üzerindeki Türkçe metin çizimi
 │   ├── main.py                                               # GUI ve başsız/demo giriş noktası (LC_NUMERIC='C')
 │   └── ui/
 │       ├── consent_dialog.py                                 # 6698 KVKK açık rıza diyaloğu
+│       ├── help_dialog.py                                    # F1 yardım ve klavye kısayolları penceresi
+│       ├── detector_worker.py                                # Kamera ve poz kestirimi iş parçacığı
+│       ├── theme.py                                          # Açık / koyu tema
+│       ├── widgets.py                                        # Skor halkası, eğilim grafiği gibi bileşenler
 │       ├── exercise_panel.py                                # Geri sayımlı egzersiz kartları ve video bağlantıları
 │       └── main_window.py                                    # PyQt6 arayüzü + sistem tepsisi
-└── tests/                                                    # pytest birim testleri
+└── tests/                                                    # pytest birim, entegrasyon, sistem ve kabul testleri
 ```
 
 ---
@@ -82,7 +89,7 @@ Betik otomatik olarak `.venv_win` sanal ortamını kurar, `requirements.txt` pak
 | Mod | Çıktı Konumu | Özellik |
 | :--- | :--- | :--- |
 | **`onedir` (Varsayılan)** | `dist\ErgonomiAsistani\ErgonomiAsistani.exe` | Açılışta `%TEMP%` açma gecikmesi yoktur (~1 sn açılış). Klasörü `.zip` olarak paylaşabilirsiniz. |
-| **`onefile`** | `dist\ErgonomiAsistani.exe` | Tüm MediaPipe `.tflite` modelleri ve PyQt6/OpenCV DLL'leri tek `.exe` içindedir. |
+| **`onefile`** | `dist\ErgonomiAsistani.exe` | MediaPipe, PyQt6 ve OpenCV dosyaları tek `.exe` içindedir. Hafif poz modeli için [Bölüm 7](#7-gizlilik-ve-ağ-kullanımı)'ye bakın. |
 
 ### Yöntem B — Ubuntu / Linux Üzerinden GitHub Actions ile Otomatik `.exe` Üretme
 Proje GitHub'a gönderildiğinde `.github/workflows/build-windows-exe.yml` iş akışı `windows-latest` sunucusunda otomatik çalışır:
@@ -153,7 +160,33 @@ python3 -m src.main --demo
 
 # Terminal / Başsız Demo Modu (PyQt6 ve MediaPipe olmadan doğrulama)
 python3 -m src.main --demo --headless --duration 12
+
+# Farklı bir kamerayla açma (seçim arayüzden de yapılabilir)
+python3 -m src.main --camera 1
 ```
+
+### Klavye Kısayolları
+
+| Kısayol | İşlev |
+| :--- | :--- |
+| `F1` | Yardım ve kısayollar penceresini açar |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Canlı İzleme, Egzersiz Rehberi ve Günlük Rapor sayfalarına geçer |
+| `Ctrl+M` | Kamerayı başlatır veya durdurur |
+| `Ctrl+K` | Kalibrasyonu başlatır (kamera açıkken) |
+| `Ctrl+R` | Günlük ve haftalık raporu yeniler |
+| `Ctrl+E` | Duruş kayıtlarını CSV olarak dışa aktarır |
+
+### Kamera Seçimi
+
+Birden fazla kamera varsa Canlı İzleme sayfasındaki listeden **Kamera 0–3** seçilebilir.
+Seçim kaydedilir; izleme sürerken yapılan değişiklik bir sonraki başlatmada uygulanır.
+
+### Raporu CSV Olarak Dışa Aktarma
+
+Günlük Rapor sayfasındaki düğme veya `Ctrl+E`, tüm duruş kayıtlarını UTF-8 (BOM)
+kodlamalı, virgülle ayrılmış bir `.csv` dosyasına yazar. Saatler yerel saattir, ihlal adları
+Türkçedir. Excel tüm sütunları tek sütunda gösterirse dosyayı **Veri → Metinden/CSV'den**
+ile açıp ayırıcı olarak virgülü seçin.
 
 ---
 
@@ -205,7 +238,7 @@ ESOGÜ amblemi (`assets/esogu_logo.png`) ayrı durur, bu logo onun yerine geçme
 kurum amblemi rapor ve sunum içindir ve uygulama ikonu bulunamazsa yedek olarak
 kullanılır.
 
-## 6. Egzersiz Videoları ve Gizlilik
+## 6. Egzersiz Videoları
 
 Her egzersiz kartında, hareketin nasıl yapıldığını gösteren herkese açık bir
 YouTube videosuna giden **▸ Video** düğmesi vardır. Video **uygulamanın içinde
@@ -218,6 +251,27 @@ Bu bilinçli bir tercihtir:
 - Daha önemlisi, gömülü oynatıcı Google'ın izleme betiklerini uygulamanın içine
   taşır ve uygulamanın "çevrimdışı, %100 yerel" güvencesini geçersiz kılar.
 
-Uygulama kendiliğinden hiçbir ağ bağlantısı kurmaz. İnternete yalnızca kullanıcı
-**▸ Video** düğmesine bastığında, o da uygulamanın dışında, tarayıcıda çıkılır.
-Duruş verileri bu adımdan etkilenmez; hiçbir şey dışarı gönderilmez.
+## 7. Gizlilik ve Ağ Kullanımı
+
+Kamera görüntüsü yalnızca bellekte işlenir; diske yazılmaz ve hiçbir yere gönderilmez.
+Duruş verileri de bilgisayardan çıkmaz. İnternete yalnızca iki durumda çıkılır:
+
+1. **Poz modelinin indirilmesi:** Kullanılan hafif model (`pose_landmark_lite.tflite`)
+   MediaPipe kurulum paketinde yer almaz. Dosya bulunamazsa kamera ilk başlatıldığında
+   Google'ın sunucusundan bir kez indirilir; dosya yerinde kaldıkça yeniden indirilmez.
+   Bu adımda yalnızca model alınır. İlk kullanımda bağlantı yoksa izleme başlamaz.
+2. **▸ Video düğmesi:** Kullanıcı bastığında YouTube bağlantısı, uygulamanın dışında,
+   kullanıcının kendi tarayıcısında açılır.
+
+### Yerel Olay Günlüğü
+
+Sorun gidermek için veri tabanıyla aynı klasörde `ergonomi.log` tutulur (en fazla 512 KB
+ve iki yedek). Günlüğe izlemenin başlaması ve durması, kalibrasyon sonucu, tamamlanan
+egzersizin kodu, dışa aktarılan kayıt sayısı ve teknik hatalar yazılır; görüntü, vücut
+noktaları veya duruş skoru yazılmaz.
+
+### Verileri Silme
+
+Günlük Rapor sayfasındaki silme düğmesi, onay alındıktan sonra duruş kayıtlarını,
+kalibrasyonu, egzersiz geçmişini, rıza kaydını, tercihleri ve olay günlüğünü siler.
+Dışa aktardığınız CSV dosyaları silinmez; onları kendiniz silmelisiniz.

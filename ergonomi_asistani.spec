@@ -89,6 +89,7 @@ hiddenimports = [
     "src.config",
     "src.database",
     "src.exercises",
+    "src.logger",
     "src.notifier",
     "src.pose_detector",
     "src.posture_metrics",
@@ -98,6 +99,7 @@ hiddenimports = [
     "src.ui.consent_dialog",
     "src.ui.detector_worker",
     "src.ui.exercise_panel",
+    "src.ui.help_dialog",
     "src.ui.theme",
     "src.ui.widgets",
 ] + mp_hidden

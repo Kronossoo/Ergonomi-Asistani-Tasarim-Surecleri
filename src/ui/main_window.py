@@ -13,16 +13,19 @@ SRS kapsamı:
 
 from __future__ import annotations
 
+import sys
 import time
 from datetime import datetime
-from typing import Callable, Iterable, Optional, Tuple
+from pathlib import Path
+from typing import Callable, Dict, Iterable, Optional, Tuple
 
 import cv2
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QIcon, QImage, QPixmap
+from PyQt6.QtGui import QAction, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -44,6 +47,7 @@ from PyQt6.QtWidgets import (
 from src.config import AppConfig, resource_path
 from src.database import LocalDatabase
 from src.exercises import get_exercises_for_region
+from src.logger import close_log_handlers, get_logger, setup_logger
 from src.notifier import LocalNotifier
 from src.pose_detector import (
     MediaPipePoseDetector,
@@ -59,6 +63,7 @@ from src.posture_metrics import (
 from src.ui.consent_dialog import KvkkConsentDialog
 from src.ui.detector_worker import AdaptiveFpsScheduler, DetectorWorker
 from src.ui.exercise_panel import ExercisePanel
+from src.ui.help_dialog import HelpDialog
 from src.ui.theme import DARK, LIGHT, add_shadow, app_stylesheet, score_color, set_palette
 from src.ui.widgets import EmptyState, ScoreRing, WeeklyTrendChart
 
@@ -131,6 +136,21 @@ STATIC_INTERVAL_OPTIONS: Tuple[Tuple[str, int], ...] = (
     ("60 dakika", 60),
 )
 
+# Açılışta donanım taraması (probe) yapmadan hızlı kamera seçimi
+CAMERA_OPTIONS: Tuple[Tuple[str, int], ...] = (
+    ("Kamera 0 (Varsayılan)", 0),
+    ("Kamera 1", 1),
+    ("Kamera 2", 2),
+    ("Kamera 3", 3),
+)
+
+CALIB_TOOLTIP_DISABLED = (
+    "Kalibrasyon yapmak için önce 'Kamerayı Başlat' düğmesine (Ctrl+M) basın."
+)
+CALIB_TOOLTIP_ENABLED = (
+    "Dik oturun; uygulama birkaç saniyede referans duruşunuzu kaydeder (Ctrl+K)."
+)
+
 
 # Kalıcı tercihler: AppConfig alanı, veri tabanı anahtarı ve metinden geri dönüşüm
 PREFERENCE_FIELDS: Tuple[Tuple[str, str, Callable[[str], object]], ...] = (
@@ -139,6 +159,7 @@ PREFERENCE_FIELDS: Tuple[Tuple[str, str, Callable[[str], object]], ...] = (
     ("bad_posture_grace_seconds", "tolerans_saniye", float),
     ("hide_camera_preview", "gizli_onizleme", lambda v: v in ("1", "True", "true")),
     ("theme", "tema", str),
+    ("camera_index", "kamera_indeksi", int),
 )
 
 
@@ -163,6 +184,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config
         self.demo_mode = demo_mode
+        self._ui_ready = False
+        self._logger = setup_logger(config.db_path.parent)
         self.db = LocalDatabase(config.db_path)
         # Önceki oturumun tercihleri yüklenir; komut satırından açıkça verilenler korunur
         self._load_saved_preferences(cli_overrides or ())
@@ -226,7 +249,10 @@ class MainWindow(QMainWindow):
         )
 
         self._build_ui()
+        self._setup_shortcuts()
         self._refresh_reports()
+        self._ui_ready = True
+        self._logger.info("Uygulama arayuzu hazir (demo=%s)", self.demo_mode)
 
         # Senkron yolda kareleri çeken zamanlayıcı (thread'li yolda işçi kendi zamanlar)
         self.timer = QTimer(self)
@@ -245,10 +271,23 @@ class MainWindow(QMainWindow):
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(self)
-        # Uygulamanın kendi logosu önce denenir; üniversite amblemi yedek olarak kalır
+        # İşletim sistemine uygun ikon biçimi önceliklendirilir: Windows .ico, macOS/Linux .png
         icon = QIcon()
-        for name in ("assets/logo.ico", "assets/logo.png",
-                     "assets/esogu_logo.ico", "assets/esogu_logo.png"):
+        if sys.platform.startswith("win"):
+            candidates = (
+                "assets/logo.ico",
+                "assets/logo.png",
+                "assets/esogu_logo.ico",
+                "assets/esogu_logo.png",
+            )
+        else:
+            candidates = (
+                "assets/logo.png",
+                "assets/esogu_logo.png",
+                "assets/logo.ico",
+                "assets/esogu_logo.ico",
+            )
+        for name in candidates:
             path = resource_path(name)
             if path.exists():
                 icon = QIcon(str(path))
@@ -272,9 +311,11 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(menu)
         self.tray.show()
 
-    def _tray_notify(self, title: str, message: str) -> None:
-        if QSystemTrayIcon.isSystemTrayAvailable():
+    def _tray_notify(self, title: str, message: str) -> bool:
+        if QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible():
             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Warning, 5000)
+            return True
+        return False
 
     def _build_ui(self) -> None:
         # Üst sekme çubuğu yerine sol kenar çubuğu: kamera görünümüne dikey alan bırakır
@@ -316,6 +357,14 @@ class MainWindow(QMainWindow):
         self._nav_buttons: list = []
         side_l.addLayout(self._nav_box)
         side_l.addStretch()
+
+        self.help_btn = QPushButton("Yardım (F1)")
+        self.help_btn.setObjectName("Secondary")
+        self.help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.help_btn.setToolTip("Kullanım kılavuzu ve klavye kısayollarını göster (F1)")
+        self.help_btn.clicked.connect(self.show_help_dialog)
+        side_l.addWidget(self.help_btn)
+        side_l.addSpacing(6)
 
         privacy_badge = QLabel("●  Çevrimdışı\n%100 Yerel")
         privacy_badge.setObjectName("Badge")
@@ -361,16 +410,29 @@ class MainWindow(QMainWindow):
         # Kontrol Kartı
         ctrl_card, ctrl_l = _card("İzleme ve Kalibrasyon")
 
+        cam_row = QHBoxLayout()
+        cam_row.addWidget(QLabel("Kamera:"))
+        self.camera_cb = QComboBox()
+        for label, cam_idx in CAMERA_OPTIONS:
+            self.camera_cb.addItem(label, cam_idx)
+        _select_by_data(self.camera_cb, self.config.camera_index, fallback_index=0)
+        self.camera_cb.setToolTip("Kullanılacak kamera cihazı (bir sonraki başlatmada uygulanır)")
+        self.camera_cb.currentIndexChanged.connect(self._on_camera_changed)
+        cam_row.addWidget(self.camera_cb, 1)
+        ctrl_l.addLayout(cam_row)
+
         self.toggle_btn = QPushButton("Kamerayı Başlat" + (" (Demo)" if self.demo_mode else ""))
         self.toggle_btn.setObjectName("Primary")
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_btn.setToolTip("Kamerayı başlat veya durdur (Ctrl+M)")
         self.toggle_btn.clicked.connect(self.toggle_monitoring)
         ctrl_l.addWidget(self.toggle_btn)
 
         self.calib_btn = QPushButton("Dik Duruş Kalibrasyonu Yap")
         self.calib_btn.setObjectName("Secondary")
         self.calib_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.calib_btn.setToolTip("Dik oturun; uygulama birkaç saniyede referans duruşunuzu kaydeder.")
+        self.calib_btn.setEnabled(False)
+        self.calib_btn.setToolTip(CALIB_TOOLTIP_DISABLED)
         self.calib_btn.clicked.connect(self.start_calibration)
         ctrl_l.addWidget(self.calib_btn)
 
@@ -534,16 +596,24 @@ class MainWindow(QMainWindow):
         rep_layout.addWidget(weekly_card)
 
         btn_bar = QHBoxLayout()
-        refresh_btn = QPushButton("Raporu Yenile")
-        refresh_btn.setObjectName("Secondary")
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.clicked.connect(self._refresh_reports)
+        self.refresh_btn = QPushButton("Raporu Yenile")
+        self.refresh_btn.setObjectName("Secondary")
+        self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_btn.setToolTip("Günlük ve haftalık özeti yenile (Ctrl+R)")
+        self.refresh_btn.clicked.connect(self._on_manual_refresh_reports)
+
+        self.export_csv_btn = QPushButton("Raporu Dışa Aktar (CSV)")
+        self.export_csv_btn.setObjectName("Secondary")
+        self.export_csv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_csv_btn.setToolTip("Duruş kayıtlarını Excel uyumlu CSV dosyası olarak kaydet (Ctrl+E)")
+        self.export_csv_btn.clicked.connect(self.export_report_csv)
 
         wipe_btn = QPushButton("Tüm Yerel Verilerimi Kalıcı Olarak Sil (KVKK)")
         wipe_btn.setObjectName("DangerGhost")
         wipe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         wipe_btn.clicked.connect(self._wipe_all_data)
-        btn_bar.addWidget(refresh_btn)
+        btn_bar.addWidget(self.refresh_btn)
+        btn_bar.addWidget(self.export_csv_btn)
         btn_bar.addStretch()
         btn_bar.addWidget(wipe_btn)
         rep_layout.addLayout(btn_bar)
@@ -552,6 +622,44 @@ class MainWindow(QMainWindow):
         # Rapor sekmesine her geçişte güncel veriler gösterilir
         self._report_tab = rep_tab
         tabs.currentChanged.connect(self._on_tab_changed)
+        self.statusBar().showMessage("Hazır — Yardım ve kısayollar için F1 tuşuna basabilirsiniz.", 4000)
+
+    def _setup_shortcuts(self) -> None:
+        """Uygulama geneli klavye kısayollarını bağlar."""
+        bindings: Tuple[Tuple[str, Callable[[], object]], ...] = (
+            ("F1", self.show_help_dialog),
+            ("Ctrl+1", lambda: self._tabs.setCurrentIndex(0)),
+            ("Ctrl+2", lambda: self._tabs.setCurrentIndex(1)),
+            ("Ctrl+3", lambda: self._tabs.setCurrentIndex(2)),
+            ("Ctrl+M", self.toggle_monitoring),
+            ("Ctrl+K", self._on_calibration_shortcut),
+            ("Ctrl+R", self._on_manual_refresh_reports),
+            ("Ctrl+E", self.export_report_csv),
+        )
+        self._shortcuts: Dict[str, QShortcut] = {}
+        for key_seq, handler in bindings:
+            sc = QShortcut(QKeySequence(key_seq), self)
+            sc.activated.connect(handler)
+            self._shortcuts[key_seq] = sc
+
+    def _notify_feedback(self, message: str, timeout_ms: int = 3500) -> None:
+        """Durum çubuğunda kullanıcıya sade ve geçici geri bildirim gösterir."""
+        if not self._closing:
+            self.statusBar().showMessage(message, timeout_ms)
+
+    def show_help_dialog(self) -> None:
+        dlg = HelpDialog(self)
+        dlg.exec()
+
+    def _on_calibration_shortcut(self) -> None:
+        if not self.is_monitoring:
+            self._notify_feedback("Kalibrasyon yapmak için önce kamerayı başlatın (Ctrl+M).")
+            return
+        self.start_calibration()
+
+    def _on_manual_refresh_reports(self) -> None:
+        self._refresh_reports()
+        self._notify_feedback("Günlük ve haftalık rapor yenilendi.")
 
     # --- Olay İşleyiciler ---
     def _ensure_kvkk_consent(self) -> bool:
@@ -577,6 +685,7 @@ class MainWindow(QMainWindow):
                     self.detector.start()
                 except Exception as exc:
                     self.detector.release()
+                    self._logger.error("Kamera/model baslatma hatasi (indeks=%d): %s", self.config.camera_index, type(exc).__name__)
                     QMessageBox.critical(
                         self,
                         "Kamera / Model Hatası",
@@ -587,15 +696,21 @@ class MainWindow(QMainWindow):
             self.is_monitoring = True
             self._sync_worker_state()
             self._set_monitoring_button(active=True)
+            self._logger.info("Izleme baslatildi (kamera_indeksi=%d, demo=%s)", self.config.camera_index, self.demo_mode)
+            self._notify_feedback("Kamera izleme başlatıldı.")
 
     def _set_monitoring_button(self, active: bool) -> None:
-        """İzleme düğmesinin yazısını ve stilini duruma göre günceller."""
+        """İzleme ve kalibrasyon düğmelerinin durumunu kamera açıklığına göre günceller."""
         if active:
             self.toggle_btn.setText("Kamerayı Durdur (Donanımı Kapat)")
             self.toggle_btn.setObjectName("Danger")
+            self.calib_btn.setEnabled(True)
+            self.calib_btn.setToolTip(CALIB_TOOLTIP_ENABLED)
         else:
             self.toggle_btn.setText("Kamerayı Başlat" + (" (Demo)" if self.demo_mode else ""))
             self.toggle_btn.setObjectName("Primary")
+            self.calib_btn.setEnabled(False)
+            self.calib_btn.setToolTip(CALIB_TOOLTIP_DISABLED)
         self.toggle_btn.style().unpolish(self.toggle_btn)
         self.toggle_btn.style().polish(self.toggle_btn)
 
@@ -638,6 +753,7 @@ class MainWindow(QMainWindow):
                 thread.wait(1000)
 
     def _on_worker_failed(self, message: str) -> None:
+        self._logger.error("Kamera iscisi hatasi bildirildi")
         self.stop_monitoring()
         QMessageBox.critical(
             self, "Kamera / Model Hatası", f"İzleme başlatılamadı:\n\n{message}"
@@ -656,6 +772,7 @@ class MainWindow(QMainWindow):
             self._teardown_worker()  # FR-06: Kamera donanımı burada iade edilir
         elif self.detector is not None:
             self.detector.release()
+        was_monitoring = self.is_monitoring
         self.is_monitoring = False
         self.is_calibrating = False
         self._set_monitoring_button(active=False)
@@ -668,6 +785,9 @@ class MainWindow(QMainWindow):
         self._last_evaluation = None
         self.score_ring.set_score(None)
         self._set_status("Durum: Durduruldu")
+        if was_monitoring and not self._closing:
+            self._logger.info("Izleme durduruldu ve kamera serbest birakildi")
+            self._notify_feedback("Kamera izleme durduruldu.")
 
     def _restore_from_tray(self) -> None:
         """Sistem tepsisinden veya simge durumundan pencereyi öne getirip önizlemeyi uyandırır."""
@@ -739,6 +859,8 @@ class MainWindow(QMainWindow):
             self.analyzer = self._build_analyzer(profile)
             self.calib_bar.setFormat("Kalibrasyon Tamamlandı")
             self._set_status("Durum: Kalibrasyon tamamlandı")
+            self._logger.info("Kalibrasyon basariyla tamamlandi")
+            self._notify_feedback("Kalibrasyon tamamlandı — kişisel referans duruşunuz kaydedildi.")
             return
         if self.calibrator.last_problem:
             self._set_status(f"Durum: {self.calibrator.last_problem}")
@@ -758,6 +880,8 @@ class MainWindow(QMainWindow):
             self.calib_bar.setValue(0)
             self.calib_bar.setFormat("Kalibrasyon Bekleniyor (%p%)")
         self._set_status("Durum: Kalibrasyon tamamlanamadı")
+        self._logger.warning("Kalibrasyon zaman asimi nedeniyle tamamlanamadi")
+        self._notify_feedback("Kalibrasyon tamamlanamadı.")
         seconds = int(self.calibrator.timeout_seconds)
         QMessageBox.warning(
             self,
@@ -767,16 +891,35 @@ class MainWindow(QMainWindow):
             "Hazır olduğunuzda 'Dik Duruş Kalibrasyonu Yap' düğmesine tekrar basın.",
         )
 
+    def _on_camera_changed(self, _idx: int = 0) -> None:
+        cam_idx = int(self.camera_cb.currentData())
+        self.config.camera_index = cam_idx
+        if not self.is_monitoring and self.detector is not None and hasattr(self.detector, "camera_index"):
+            self.detector.camera_index = cam_idx
+        self._save_preference("camera_index")
+        if self._ui_ready:
+            if self.is_monitoring:
+                self._notify_feedback(
+                    f"Kamera {cam_idx} seçildi — değişiklik bir sonraki başlatmada uygulanacak."
+                )
+            else:
+                self._notify_feedback(f"Kamera seçimi kaydedildi: Kamera {cam_idx}.")
+
     def _on_hide_preview_toggled(self, checked: bool) -> None:
         self.config.hide_camera_preview = checked
         self._sync_worker_state()
         self._save_preference("hide_camera_preview")
+        if self._ui_ready:
+            durum = "etkinleştirildi" if checked else "kapatıldı"
+            self._notify_feedback(f"Gizli önizleme {durum}.")
 
     def _on_alert_mode_changed(self, _idx: int = 0) -> None:
         mode = str(self.alert_mode_cb.currentData())
         self.config.alert_mode = mode
         self.notifier.set_mode(mode)
         self._save_preference("alert_mode")
+        if self._ui_ready:
+            self._notify_feedback(f"Uyarı şekli güncellendi: {self.alert_mode_cb.currentText()}.")
 
     def _on_interval_changed(self, _idx: int = 0) -> None:
         mins = int(self.interval_cb.currentData())
@@ -784,15 +927,20 @@ class MainWindow(QMainWindow):
         if self.analyzer:
             self.analyzer.static_posture_minutes = mins
         self._save_preference("static_posture_minutes")
+        if self._ui_ready:
+            self._notify_feedback(f"Sabit duruş uyarısı {mins} dakika olarak kaydedildi.")
 
     def _on_grace_changed(self, val: int) -> None:
         self.config.bad_posture_grace_seconds = float(val)
         if self.analyzer:
             self.analyzer.bad_posture_grace_seconds = float(val)
         self._save_preference("bad_posture_grace_seconds")
+        if self._ui_ready:
+            self._notify_feedback(f"Bozuk duruş toleransı {val} saniye olarak kaydedildi.")
 
     def _apply_alert_preferences(self) -> None:
-        """Arayüzde seçili uyarı tercihlerini yapılandırmaya ve analiz motoruna yazar."""
+        """Arayüzde seçili uyarı ve kamera tercihlerini yapılandırmaya yazar."""
+        self._on_camera_changed()
         self._on_alert_mode_changed()
         self._on_interval_changed()
         self._on_grace_changed(self.grace_spin.value())
@@ -801,6 +949,8 @@ class MainWindow(QMainWindow):
         self.config.theme = str(self.theme_cb.currentData())
         self._save_preference("theme")
         self._apply_theme(self.config.theme)
+        if self._ui_ready:
+            self._notify_feedback(f"Görünüm teması değiştirildi: {self.theme_cb.currentText()}.")
 
     def _apply_theme(self, choice: str) -> None:
         """Seçilen temayı etkinleştirir ve açık pencereleri yeniden boyar."""
@@ -852,6 +1002,7 @@ class MainWindow(QMainWindow):
         try:
             frame, kp = self.detector.read()
         except Exception as exc:
+            self._logger.error("Calisma zamani akis hatasi: %s", type(exc).__name__)
             self.stop_monitoring()
             QMessageBox.critical(
                 self,
@@ -916,6 +1067,7 @@ class MainWindow(QMainWindow):
             )
             self.video_label.setPixmap(pix)
         except Exception as exc:
+            self._logger.error("Goruntu isleme hatasi: %s", type(exc).__name__)
             self.stop_monitoring()
             QMessageBox.critical(
                 self,
@@ -980,6 +1132,8 @@ class MainWindow(QMainWindow):
         """Geri sayım bittiğinde kart bu sinyali yayar; kayıt günlüğe işlenir."""
         self.db.log_exercise_completed(code)
         self._refresh_reports()
+        self._logger.info("Egzersiz tamamlandi (kod=%s)", code)
+        self._notify_feedback("Egzersiz tamamlandı — kayıt günlük raporunuza eklendi.")
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.showMessage(
                 "Egzersiz Tamamlandı",
@@ -987,6 +1141,48 @@ class MainWindow(QMainWindow):
                 QSystemTrayIcon.MessageIcon.Information,
                 3000,
             )
+
+    def export_report_csv(self, target_path: Optional[Path] = None) -> int:
+        """Duruş kayıtlarını UTF-8 BOM CSV olarak dışa aktarır ve yazılan satır sayısını döndürür."""
+        # QPushButton.clicked sinyali bool argüman geçebildiği için filtrele
+        if isinstance(target_path, bool):
+            target_path = None
+
+        if self.db.count_logs() == 0:
+            self._notify_feedback("Dışa aktarılacak duruş kaydı bulunmuyor.")
+            QMessageBox.information(
+                self,
+                "Kayıt Bulunamadı",
+                "Dışa aktarılacak duruş kaydı henüz bulunmuyor.\n"
+                "Kamerayı başlatıp izleme yaptıktan sonra CSV olarak kaydedebilirsiniz.",
+            )
+            return 0
+
+        if target_path is None:
+            default_name = f"durus_raporu_{datetime.now().strftime('%Y-%m-%d')}.csv"
+            chosen, _ = QFileDialog.getSaveFileName(
+                self,
+                "Duruş Raporunu CSV Olarak Dışa Aktar",
+                default_name,
+                "CSV Dosyası (*.csv)",
+            )
+            if not chosen:
+                return 0
+            target_path = Path(chosen)
+
+        try:
+            count = self.db.export_logs_csv(Path(target_path))
+            self._logger.info("CSV rapor disa aktarildi (kayit_sayisi=%d)", count)
+            self._notify_feedback(f"{count} duruş kaydı CSV olarak dışa aktarıldı.")
+            return count
+        except OSError as exc:
+            self._logger.error("CSV disa aktarma hatasi: %s", type(exc).__name__)
+            QMessageBox.critical(
+                self,
+                "Dışa Aktarma Hatası",
+                f"CSV dosyası kaydedilemedi:\n\n{exc}",
+            )
+            return 0
 
     def _refresh_reports(self) -> None:
         """Rapor sekmesindeki günlük ve haftalık özetleri birlikte yeniler."""
@@ -1115,16 +1311,19 @@ class MainWindow(QMainWindow):
         ans = QMessageBox.question(
             self,
             "KVKK Veri Silme Onayı",
-            "Tüm duruş logları, kalibrasyon profili, egzersiz geçmişi ve kayıtlı "
-            "uyarı tercihleri kalıcı olarak silinsin mi?",
+            "Tüm duruş logları, kalibrasyon profili, egzersiz geçmişi, kayıtlı "
+            "tercihler ve yerel olay günlükleri kalıcı olarak silinsin mi?",
         )
         if ans == QMessageBox.StandardButton.Yes:
             self.stop_monitoring()
             self.db.delete_all_user_data()
             self.analyzer = None
+            self.config.camera_index = 0
+            _select_by_data(self.camera_cb, 0, fallback_index=0)
             self.calib_bar.setValue(0)
             self.calib_bar.setFormat("Kalibrasyon Bekleniyor (%p%)")
             self._refresh_reports()
+            self._notify_feedback("Tüm yerel veriler ve olay günlükleri kalıcı olarak silindi.")
             QMessageBox.information(self, "Silindi", "Tüm yerel verileriniz kalıcı olarak silindi.")
 
     def closeEvent(self, event) -> None:
@@ -1132,4 +1331,5 @@ class MainWindow(QMainWindow):
         # stop_monitoring işçiyi durdurup thread'in bitmesini bekler
         self.stop_monitoring()
         self.db.close()
+        close_log_handlers(self.config.db_path.parent)
         super().closeEvent(event)

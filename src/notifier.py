@@ -1,15 +1,17 @@
 """
 Platformdan bağımsız tamamen yerel görsel ve sesli bildirim katmanı (FR-04).
 
-- Linux: notify-send (libnotify) veya PyQt6 sistem tepsisi
-- Windows: PyQt6 sistem tepsisi / PowerShell balon bildirimi
-- macOS: PyQt6 sistem tepsisi / osascript bildirim merkezi
+- Linux: PyQt6 sistem tepsisi veya notify-send (libnotify)
+- Windows: PyQt6 sistem tepsisi veya arka plan PowerShell balon bildirimi (UTF-16LE EncodedCommand)
+- macOS: PyQt6 sistem tepsisi veya osascript bildirim merkezi
 - Sesli uyarı: işletim sistemi yerel bip / ses efekti (harici ağ bağlantısı YOK)
-  Windows winsound, macOS afplay, Linux paplay/aplay
+  Windows winsound, macOS afplay/osascript, Linux paplay/aplay (dosya varlık kontrollü)
 """
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
 import platform
 import shutil
 import subprocess
@@ -17,11 +19,19 @@ import sys
 from typing import Callable, Optional
 
 
+def _is_file(path: str) -> bool:
+    """Ses dosyasının diskte gerçekten var olduğunu kontrol eder."""
+    try:
+        return Path(path).is_file()
+    except OSError:
+        return False
+
+
 class LocalNotifier:
     def __init__(
         self,
         alert_mode: str = "both",
-        tray_callback: Optional[Callable[[str, str], None]] = None,
+        tray_callback: Optional[Callable[[str, str], Optional[bool]]] = None,
     ) -> None:
         self.alert_mode = alert_mode  # "visual", "audio", "both"
         self.tray_callback = tray_callback
@@ -39,8 +49,11 @@ class LocalNotifier:
     def _send_visual(self, title: str, message: str) -> None:
         if self.tray_callback is not None:
             try:
-                self.tray_callback(title, message)
-                return
+                result = self.tray_callback(title, message)
+                # Geriye dönük uyumluluk: eski None döndüren callback'ler başarılı sayılır;
+                # yalnızca açıkça False döndüğünde işletim sistemi bildirim yedeğine düşülür.
+                if result is not False:
+                    return
             except Exception:
                 pass
 
@@ -75,18 +88,33 @@ class LocalNotifier:
                 pass
         if system == "windows":
             try:
+                safe_title = title.replace("'", "''")
+                safe_msg = message.replace("'", "''")
                 ps_script = (
                     "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');"
+                    "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Drawing');"
                     "$n = New-Object System.Windows.Forms.NotifyIcon;"
                     "$n.Icon = [System.Drawing.SystemIcons]::Information;"
                     "$n.Visible = $true;"
-                    f"$n.ShowBalloonTip(4000, '{title.replace(chr(39), '')}', '{message.replace(chr(39), '')}', 'Info');"
+                    f"$n.ShowBalloonTip(4000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info);"
+                    "Start-Sleep -Milliseconds 4500;"
+                    "$n.Visible = $false;"
+                    "$n.Dispose();"
                 )
+                encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-                    check=False,
-                    timeout=5,
+                subprocess.Popen(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-EncodedCommand",
+                        encoded,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     creationflags=creationflags,
                 )
                 return
@@ -111,26 +139,33 @@ class LocalNotifier:
             except Exception:
                 pass
         elif system == "darwin":
-            for sound_cmd in (
-                ["afplay", "/System/Library/Sounds/Ping.aiff"],
-                ["osascript", "-e", "beep"],
-            ):
-                if shutil.which(sound_cmd[0]):
-                    try:
-                        subprocess.Popen(
-                            sound_cmd,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                        return
-                    except Exception:
-                        pass
+            mac_ping = "/System/Library/Sounds/Ping.aiff"
+            if shutil.which("afplay") and _is_file(mac_ping):
+                try:
+                    subprocess.Popen(
+                        ["afplay", mac_ping],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return
+                except Exception:
+                    pass
+            if shutil.which("osascript"):
+                try:
+                    subprocess.Popen(
+                        ["osascript", "-e", "beep"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return
+                except Exception:
+                    pass
         elif system == "linux":
-            for sound_cmd in (
-                ["paplay", "/usr/share/sounds/freedesktop/stereo/message.oga"],
-                ["aplay", "-q", "/usr/share/sounds/alsa/Front_Center.wav"],
+            for sound_cmd, sound_file in (
+                (["paplay", "/usr/share/sounds/freedesktop/stereo/message.oga"], "/usr/share/sounds/freedesktop/stereo/message.oga"),
+                (["aplay", "-q", "/usr/share/sounds/alsa/Front_Center.wav"], "/usr/share/sounds/alsa/Front_Center.wav"),
             ):
-                if shutil.which(sound_cmd[0]):
+                if shutil.which(sound_cmd[0]) and _is_file(sound_file):
                     try:
                         subprocess.Popen(
                             sound_cmd,
@@ -140,6 +175,7 @@ class LocalNotifier:
                         return
                     except Exception:
                         pass
+
         # Güvenli ses geri dönüşü (windowed .exe modunda sys.stdout None olabilir)
         if sys.stdout is not None:
             try:

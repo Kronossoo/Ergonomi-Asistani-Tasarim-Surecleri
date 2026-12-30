@@ -16,9 +16,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from analyze_survey import run_analysis
-from build_analiz_sunumu import build_presentation
-from generate_dfd_diagrams import generate_all_dfds
+try:
+    from anket_analiz.analyze_survey import run_analysis
+    from anket_analiz.build_analiz_sunumu import build_presentation
+    from anket_analiz.generate_dfd_diagrams import generate_all_dfds
+except ImportError:
+    from analyze_survey import run_analysis
+    from build_analiz_sunumu import build_presentation
+    from generate_dfd_diagrams import generate_all_dfds
 
 
 def main() -> None:

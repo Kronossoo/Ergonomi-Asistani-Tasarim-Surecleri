@@ -172,7 +172,7 @@ def app_stylesheet(palette: Palette | None = None) -> str:
 
 STYLESHEET_TEMPLATE = """
 * {{
-    font-family: "Segoe UI", "Inter", "DejaVu Sans", sans-serif;
+    font-family: "-apple-system", "SF Pro Text", "Segoe UI", "Inter", "DejaVu Sans", sans-serif;
 }}
 QMainWindow, QDialog, QWidget#Page {{
     background-color: {BG};
@@ -328,10 +328,21 @@ QPushButton#DangerGhost {{
 QPushButton#DangerGhost:hover {{
     background: {DANGER_WASH};
 }}
-QPushButton:disabled {{
+QPushButton:disabled,
+QPushButton#Primary:disabled,
+QPushButton#Secondary:disabled,
+QPushButton#Danger:disabled,
+QPushButton#DangerGhost:disabled {{
     background: {BORDER};
     color: {MUTED};
     border: none;
+}}
+QStatusBar {{
+    background: {SURFACE};
+    color: {MUTED_STRONG};
+    border-top: 1px solid {BORDER};
+    font-size: 12px;
+    padding: 2px 14px;
 }}
 
 /* İlerleme çubuğu */

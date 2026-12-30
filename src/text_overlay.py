@@ -10,8 +10,12 @@ Pillow hiç çağrılmadan doğrudan NumPy harmanlaması / kopyalaması yapılı
 from __future__ import annotations
 
 from functools import lru_cache
+import os
 from pathlib import Path
+import tempfile
 from typing import Tuple
+
+os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "ergonomi_mplconfig"))
 
 import cv2
 import matplotlib

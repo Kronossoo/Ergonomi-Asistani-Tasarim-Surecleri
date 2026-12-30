@@ -115,14 +115,25 @@ class MediaPipePoseDetector:
 
     def _open_camera(self, platform_override: Optional[str] = None) -> Optional[cv2.VideoCapture]:
         """
-        Windows'ta varsayılan MSMF sürücüsünün 3–10 sn donma sorununu önlemek için
-        önce hızlı DirectShow (CAP_DSHOW) arka ucunu dener; açılamazsa varsayılan
-        arka uca (donanım dönüşümü kapalı MSMF) hızla geri döner.
+        İşletim sistemine en uygun yerel kamera arka ucunu önceliklendirir; açılamazsa
+        varsayılan arka uca güvenli şekilde geri döner:
+          - Windows: CAP_DSHOW (MSMF 3–10 sn donmasını önler) -> varsayılan
+          - macOS:   CAP_AVFOUNDATION -> varsayılan
+          - Linux:   CAP_V4L2 -> varsayılan
         """
         plat = platform_override or sys.platform
         if plat.startswith("win"):
             os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
-            cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+            preferred_api = getattr(cv2, "CAP_DSHOW", None)
+        elif plat == "darwin":
+            preferred_api = getattr(cv2, "CAP_AVFOUNDATION", None)
+        elif plat.startswith("linux"):
+            preferred_api = getattr(cv2, "CAP_V4L2", None)
+        else:
+            preferred_api = None
+
+        if preferred_api is not None:
+            cap = cv2.VideoCapture(self.camera_index, preferred_api)
             if cap is not None and cap.isOpened():
                 return cap
             if cap is not None:
@@ -130,7 +141,6 @@ class MediaPipePoseDetector:
                     cap.release()
                 except Exception:
                     pass
-            return cv2.VideoCapture(self.camera_index)
 
         return cv2.VideoCapture(self.camera_index)
 

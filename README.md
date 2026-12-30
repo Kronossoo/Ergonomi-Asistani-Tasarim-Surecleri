@@ -15,6 +15,7 @@
 ├── Yapay Zekâ Destekli Ergonomi Asistanı – Planlama Fazı.pptx# Planlama Fazı Sunumu
 ├── Yapay Zekâ Destekli Ergonomi Asistanı – Analiz Fazı.pptx  # Analiz Fazı Sunumu (otomatik üretilir)
 ├── veriler.pdf                                               # Pilot anket çıktısı (N=24)
+├── GRUP 13 final hazırlık rehberi.md                         # Final sunumu hazırlık rehberi
 ├── ergonomi_asistani.spec                                    # PyInstaller yapılandırması (Windows/macOS/Linux)
 ├── requirements.txt                                          # Sabitlenmiş bağımlılıklar (mediapipe==0.10.21)
 ├── .github/workflows/
